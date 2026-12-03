@@ -130,6 +130,10 @@ accepted in both `.create-merge table` and `.ingest inline into table`, and
 columns and four rows, unchanged. That last one is what licenses quoting every
 drain's table name rather than only the ones that look dangerous.
 
+The engine is pinned by digest, the same one in every suite that runs it
+(`python/tests/test_kustainer_pin.py`), so a new engine arrives as a change
+this witness judges rather than as a failure on `main`.
+
 That CI job is the **witness of record**: it runs on amd64 runners, and the
 witness depends on `kustainer: service_healthy`, so an engine that never comes
 up fails the job rather than passing quietly.
