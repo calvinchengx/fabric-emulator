@@ -422,10 +422,11 @@ inventoried, because nothing in `make check` or CI runs them.
 
 ## Two counts in docs/10 that no longer match the tree
 
-Found while reading, and documented rather than repaired — the precedent
-[docs/65](65-api-surface-coverage.md#the-inconsistency-this-document-found) set
-with `docs/route-coverage.json`. Regenerating or editing a reviewed number
-belongs in a change that can show the diff.
+Found while reading, and documented rather than repaired. Regenerating or
+editing a reviewed number belongs in a change that can show the diff, as the
+later repair of [the counts in
+`docs/route-coverage.json`](65-api-surface-coverage.md#the-inconsistency-this-document-found)
+did.
 
 [docs/10](10-testing.md#one-level-in-who-tests-the-guards) states that
 `make check` runs thirty-one of these scripts and the `witnesses` job runs
