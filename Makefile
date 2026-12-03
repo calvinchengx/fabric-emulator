@@ -634,7 +634,7 @@ SHARD ?= 1
 OF ?= 1
 test-race-shard: ## One N/th of a package's tests: make test-race-shard PKG=./internal/server SHARD=1 OF=3
 	@test -n "$(PKG)" || { echo "usage: make test-race-shard PKG=<package> [SHARD=1 OF=3]"; exit 2; }
-	@tests=$$(go test -list '^Test' $(PKG) | grep -E '^Test' | sort); \
+	@tests=$$(go test -race -list '^Test' $(PKG) | grep -E '^Test' | sort); \
 	total=$$(printf '%s\n' "$$tests" | wc -l | tr -d ' '); \
 	per=$$(( (total + $(OF) - 1) / $(OF) )); \
 	start=$$(( ($(SHARD) - 1) * per + 1 )); \

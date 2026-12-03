@@ -166,6 +166,22 @@ Go memory model, which does not vary by platform. Deliberately **not** folded
 into `make test`, which is the target people run in a tight edit loop — a gate
 that costs 5x the wall time gets run less, not more.
 
+**The race legs need swap, and it is not for the tests.** For weeks the
+`server-*` and `sql` legs died with `the runner has received a shutdown signal`
+(exit 143), which reads like the host reclaiming a runner. It was memory.
+Compiling `sqlglot-go/sqlglot`, mostly one generated 16 MB table file, takes the
+Go compiler about 12 GB plain and 14 to 18 GB under `-race` (go1.27.4,
+darwin/arm64, from a cold build cache), on a 16 GB runner. `GOMEMLIMIT` did not
+help. The job adds a 16 GB swap file before the first compile, and
+`python/tests/test_ci_race_swap.py` fails if that step is removed or moved after
+a test step. Swap alone was not enough: one leg still ran to the job's 45-minute
+limit. Each server shard had been compiling twice, once without `-race` only to
+list test names, about five minutes of a 14-minute passing leg, so the list now
+comes from the race build. A slow runner can still thrash, so the race legs also
+keep a build cache of their own, which `setup-go`'s shared key could not give
+them: once one server shard has compiled the package, the others and any rerun
+reuse it. The lasting fix belongs in sqlglot-go.
+
 **`scripts/check_test_flakiness.py --strict`**, in `make check` and in the
 `witnesses` CI job, is the static half. It flags three things:
 
