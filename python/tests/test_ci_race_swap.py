@@ -80,3 +80,33 @@ def test_the_listing_guard_rejects_a_plain_list():
 def test_the_listing_guard_is_not_vacuous():
     assert second_build_problems("\tgo test ./...") == [
         "no `go test -list` recipe found"]
+
+
+def cache_problems(steps):
+    """Race test steps whose build cache is not the one the job saves."""
+    saved = [s["with"]["path"] for s in steps
+             if s.get("uses", "").startswith("actions/cache@")]
+    if not saved:
+        return ["no actions/cache step"]
+    tail = saved[0].removeprefix("~")
+    return [s["run"] for s in steps
+            if "make test-race" in s.get("run", "")
+            and not s.get("env", {}).get("GOCACHE", "").endswith(tail)]
+
+
+def test_the_race_steps_build_into_the_cache_the_job_saves():
+    job = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["race"]
+    assert cache_problems(job["steps"]) == []
+
+
+CACHE = {"uses": "actions/cache@abc", "with": {"path": "~/.cache/race"}}
+
+
+@pytest.mark.parametrize("steps, want", [
+    ([TEST], ["no actions/cache step"]),
+    ([CACHE, TEST], [TEST["run"]]),
+    ([CACHE, {**TEST, "env": {"GOCACHE": "/home/runner/.cache/go-build"}}], [TEST["run"]]),
+    ([CACHE, {**TEST, "env": {"GOCACHE": "/home/runner/.cache/race"}}], []),
+])
+def test_the_cache_guard(steps, want):
+    assert cache_problems(steps) == want

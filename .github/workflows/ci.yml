@@ -1286,10 +1286,26 @@ jobs:
           sudo swapon /race.swap
           swapon --show
           free -h
+      # A CACHE OF ITS OWN, so that compile has to succeed once per dependency
+      # set rather than on every leg of every run. setup-go's cache cannot do
+      # it: its key is shared with every job in this workflow, whichever saves
+      # first wins, and that is a build without -race. The server shards share
+      # one key, so a shard that finishes carries the compile for its siblings'
+      # reruns.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-race-build
+          key: go-race-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard != '' && 'server' || matrix.group }}
+          restore-keys: |
+            go-race-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-server
       - if: matrix.shard == ''
         run: make test-race PACKAGES="${{ matrix.packages }}" RACE_FLAGS="${{ matrix.flags }}"
+        env:
+          GOCACHE: /home/runner/.cache/go-race-build
       - if: matrix.shard != ''
         run: make test-race-shard PKG=./internal/server SHARD=${{ matrix.shard }} OF=3
+        env:
+          GOCACHE: /home/runner/.cache/go-race-build
 
   lint:
     needs: changes

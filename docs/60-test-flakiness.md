@@ -177,7 +177,10 @@ help. The job adds a 16 GB swap file before the first compile, and
 a test step. Swap alone was not enough: one leg still ran to the job's 45-minute
 limit. Each server shard had been compiling twice, once without `-race` only to
 list test names, about five minutes of a 14-minute passing leg, so the list now
-comes from the race build. The lasting fix belongs in sqlglot-go.
+comes from the race build. A slow runner can still thrash, so the race legs also
+keep a build cache of their own, which `setup-go`'s shared key could not give
+them: once one server shard has compiled the package, the others and any rerun
+reuse it. The lasting fix belongs in sqlglot-go.
 
 **`scripts/check_test_flakiness.py --strict`**, in `make check` and in the
 `witnesses` CI job, is the static half. It flags three things:
