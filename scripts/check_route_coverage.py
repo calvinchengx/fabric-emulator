@@ -491,6 +491,28 @@ def read_baseline():
     return set(json.loads(BASELINE.read_text(encoding="utf-8"))["notYetExercised"])
 
 
+def count_problems(data, live_total):
+    """Why the baseline's two counts cannot be believed.
+
+    The ratchet above compares route NAMES. The counts beside them are what a
+    reader quotes, and `registered` sat at 174 while the tree held 189 because
+    nothing read it. Both follow from the registrations and the list, so no
+    recording is needed to check them.
+    """
+    registered_count = data.get("registered")
+    exercised_count = data.get("exercised")
+    unproved = len(data["notYetExercised"])
+    problems = []
+    if registered_count != live_total:
+        problems.append(f"`registered` is {registered_count}, and the tree "
+                        f"registers {live_total}")
+    if exercised_count != live_total - unproved:
+        problems.append(f"`exercised` is {exercised_count}, and {live_total} "
+                        f"registered less {unproved} not yet exercised is "
+                        f"{live_total - unproved}")
+    return problems
+
+
 def write_baseline(uncovered, total):
     BASELINE.write_text(json.dumps({
         "_comment": [
@@ -579,7 +601,14 @@ def main() -> int:
 
     newly_uncovered = sorted(uncovered - pinned)
     newly_covered = sorted(pinned - uncovered)
-    if not newly_uncovered and not newly_covered:
+    miscounted = count_problems(
+        json.loads(BASELINE.read_text(encoding="utf-8")), len(all_routes))
+    if miscounted:
+        print("\nthe baseline's counts are stale:\n")
+        for problem in miscounted:
+            print(f"  - {problem}")
+        print("\n  -> run --update, or correct the two numbers.")
+    if not newly_uncovered and not newly_covered and not miscounted:
         print(f"  {len(pinned)} route(s) not yet exercised, as recorded")
         return 0
 

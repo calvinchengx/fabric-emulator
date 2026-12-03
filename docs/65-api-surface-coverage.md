@@ -7,20 +7,19 @@ it. This document is the missing half. Writing it found two of the three
 carrying numbers no gate compares, one of which disagrees with its own
 siblings.**
 
-**The headline: `docs/route-coverage.json` records `exercised: 116`,
-`registered: 174` and 61 not-yet-exercised routes, and those three numbers
-cannot all be true.** Its writer defines `exercised` as
-`registered - len(notYetExercised)`, which is 113. The gate reads only the
-*set* of 61 route names and never looks at either count, so the file has been
-internally inconsistent and green at the same time.
+**The headline: `docs/route-coverage.json` recorded `registered: 174` while
+its other two numbers, and the tree, said otherwise.** The gate read only the
+*set* of not-yet-exercised route names and never looked at either count, so the
+file was internally inconsistent and green at the same time. It now checks
+both counts; see [below](#the-inconsistency-this-document-found).
 
 This is the seventh document on this architecture, after
 [60-test-flakiness.md](60-test-flakiness.md)'s three language surfaces,
 [62-performance-regressions.md](62-performance-regressions.md)'s unbounded
 request bodies, [63-security-footguns.md](63-security-footguns.md)'s unread
 source and [64-logging-quality.md](64-logging-quality.md)'s unregistered log
-sites. It differs from all four in one way worth stating up front: **it lands
-no new checker and changes no gate.** The machinery here already existed and
+sites. It differs from all four in one way worth stating up front: **it landed
+no new checker and changed no gate.** The machinery here already existed and
 already works. What was missing was the prose, and a measurement nobody can
 read is a measurement that decays the way
 [docs/10](10-testing.md#the-failure-this-codebase-keeps-producing)'s item
@@ -155,32 +154,18 @@ route, from any suite that records.** Not every status, not every parameter.
 ### The inconsistency this document found
 
 `write_baseline(uncovered, total)` writes `registered` as `total` and
-`exercised` as `total - len(uncovered)`. The three committed numbers must
-therefore satisfy `exercised + len(notYetExercised) == registered`. They do
-not:
+`exercised` as `total - len(uncovered)`, so the three numbers must satisfy
+`exercised + len(notYetExercised) == registered`. When this page was written
+they did not: 116 plus 61 was 177, and the file said 174. By 2026-12-03 the
+list had grown to 73, the tree registered 189, and the file still said 174.
 
-```
-exercised 116  +  notYetExercised 61  =  177     !=     registered 174
-```
-
-Measured against the tree at this commit, the live collapsed registration count
-is **177** — which is what `116 + 61` says, and not what `registered` says. So
-`registered: 174` is the stale field, and the two that agree with each other
-also agree with the tree.
-
-**Nothing catches this, by construction.** `read_baseline()` returns
-`set(...["notYetExercised"])` and nothing else: the gate compares route *names*
-in both directions and never reads either count. The counts are written by
-`--update` and then never looked at again. The `Makefile` comment beside
-`check_backward_compat.py` is written as though they were — it notes that
-deleting a served route reads in review as `174 -> 173` and never names
-itself, which is true, and which also depends on a number no gate maintains.
-
-This chapter does not fix it: the repair is one `--update` against the CI
-recordings, and that regenerates a reviewed artifact, which belongs in a change
-that can show the diff rather than in a documentation backfill. What this
-chapter does is make the number legible enough that the next person can see it
-is wrong.
+Nothing caught it, by construction: the gate compared route *names* in both
+directions and read neither count. It now reads both. `count_problems` fails
+`--strict` when `registered` differs from the live collapsed registration
+count, or `exercised` from that count less the list. Neither needs a
+recording, so `python/tests/test_check_route_coverage.py` holds the committed
+file to the tree as well, and a stale count fails before it is pushed. A
+change that adds an already-exercised route therefore has to move both numbers.
 
 ## 3. `docs/undocumented-routes.json` — served, and documented by nobody
 
@@ -432,8 +417,9 @@ complete:
 - **The silent set is not a backlog.** 563 operations are unimplemented and
   unasked-about, and most of them are correctly so — the surface this emulator
   implements is self-selected, as the parity map explains.
-- **Two ledgers publish counts no gate holds.** Both cases are above. The sets
-  are gate-held; the counts are prose written by a script, and they age.
+- **One ledger still publishes counts no gate holds**:
+  `docs/undocumented-routes.json`, above. Its route set is gate-held; its counts
+  are written by `--update`, and they age.
 - **A recording proves one response.** Route coverage credits a route on one
   recorded response, not on every status or parameter combination.
 - **There is no ratchet on the denominators themselves.** Vendoring a new

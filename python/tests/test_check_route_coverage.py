@@ -141,7 +141,8 @@ def test_a_truncated_line_does_not_stop_the_scan(tree, tmp_path):
 
 def baseline_of(tree, uncovered):
     (tree / "route-coverage.json").write_text(json.dumps({
-        "exercised": 0, "registered": 4, "notYetExercised": sorted(uncovered)}))
+        "exercised": 4 - len(uncovered), "registered": 4,
+        "notYetExercised": sorted(uncovered)}))
 
 
 def run(tmp_path, recordings, argv_extra=()):
@@ -236,6 +237,41 @@ def test_the_real_baseline_matches_the_real_tree():
     assert recorded <= live, (
         "the baseline lists routes the emulator no longer registers: "
         f"{sorted(recorded - live)}")
+
+
+# --- the two counts beside the list ----------------------------------------------
+
+
+@pytest.mark.parametrize("field, value, want", [
+    ("registered", 3, "`registered` is 3, and the tree registers 4"),
+    ("exercised", 0, "`exercised` is 0, and 4 registered less 3"),
+])
+def test_a_stale_count_fails_even_when_the_route_names_agree(
+        tree, tmp_path, capsys, field, value, want):
+    rec = recording(tmp_path, [hit("GET", "/v1/widgets")])
+    assert run(tmp_path, [rec], ("--update",)) == 0
+    path = tree / "route-coverage.json"
+    data = json.loads(path.read_text())
+    data[field] = value
+    path.write_text(json.dumps(data))
+    capsys.readouterr()
+    assert run(tmp_path, [rec], ("--strict",)) == 1
+    out = capsys.readouterr().out
+    assert want in out
+    assert "no conformance traffic" not in out
+    assert run(tmp_path, [rec]) == 0  # reported, not enforced, without --strict
+
+
+def test_missing_counts_are_a_problem_rather_than_a_pass():
+    assert len(c.count_problems({"notYetExercised": []}, 2)) == 2
+
+
+def test_the_real_counts_match_the_real_tree():
+    """Needs no recording, so a stale count fails before it is pushed."""
+    data = json.loads(c.BASELINE.read_text(encoding="utf-8"))
+    collapse = c.collapser()
+    live = {collapse(r) for r in c.registered()}
+    assert c.count_problems(data, len(live)) == []
 
 
 # --- assembled registrations ----------------------------------------------------
