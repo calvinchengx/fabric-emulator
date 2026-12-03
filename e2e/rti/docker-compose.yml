@@ -23,7 +23,11 @@ services:
   # amd64 only — Microsoft documents ARM as unsupported (the engine's native
   # layer needs AVX2). CI's ubuntu-latest runners are amd64.
   kustainer:
-    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest
+    # Pinned to the digest docker-compose.yml runs. This line floated on
+    # `latest`, and between 2026-12-01 and 2026-12-03 the engine behind it
+    # began accepting `or`, `order` and `project` as bare column names, so
+    # driver.py's keyword witness failed main with no change here.
+    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest@sha256:1a488e094be760ebff1204e690a54b1b372decd9730ea0baf2d291b4a488205f
     platform: linux/amd64
     environment:
       ACCEPT_EULA: "Y"
