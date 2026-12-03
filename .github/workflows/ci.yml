@@ -1270,6 +1270,22 @@ jobs:
       # job sits until something kills it. Here it fails in the step that names
       # it, and every leg after it starts from a warm module cache.
       - run: go mod download
+      # THE KILLS WERE MEMORY. Every `runner has received a shutdown signal`
+      # (exit 143) on these legs came while `sqlglot-go/sqlglot` was
+      # compiling: its generated 16 MB table file takes the compiler about
+      # 12 GB plain and 14-18 GB under -race (measured on go1.27.4,
+      # darwin/arm64), and the runner has 16 GB. Swap lets that one compile
+      # finish; GOMEMLIMIT did not, because the heap is live. Remove this when
+      # sqlglot-go stops compiling its tables as one Go literal.
+      - name: Swap for the compile that does not fit in memory
+        run: |
+          set -euo pipefail
+          sudo fallocate -l 16G /race.swap
+          sudo chmod 600 /race.swap
+          sudo mkswap /race.swap >/dev/null
+          sudo swapon /race.swap
+          swapon --show
+          free -h
       - if: matrix.shard == ''
         run: make test-race PACKAGES="${{ matrix.packages }}" RACE_FLAGS="${{ matrix.flags }}"
       - if: matrix.shard != ''
