@@ -7,11 +7,13 @@ docs/60-test-flakiness.md.
 """
 
 import pathlib
+import re
 
 import pytest
 import yaml
 
-CI = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def swap_problems(steps):
@@ -49,3 +51,32 @@ TEST = {"run": "make test-race PACKAGES=./..."}
 ])
 def test_the_guard_rejects_a_job_that_would_run_short(steps, want):
     assert any(want in p for p in swap_problems(steps))
+
+
+def second_build_problems(makefile):
+    """`go test` recipes that would compile the package a second time.
+
+    Listing a shard's test names without -race builds everything once for the
+    list and again for the run, and that first build is minutes of sqlglot.
+    """
+    recipes = "\n".join(
+        line for line in makefile.splitlines() if line.startswith("\t"))
+    listing = re.findall(r"go test [^\n|]*-list [^\n|]*", recipes)
+    if not listing:
+        return ["no `go test -list` recipe found"]
+    return [call for call in listing if " -race " not in call]
+
+
+def test_a_shard_lists_its_tests_from_the_race_build():
+    text = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert second_build_problems(text) == []
+
+
+def test_the_listing_guard_rejects_a_plain_list():
+    line = "go test -list '^Test' $(PKG) "
+    assert second_build_problems("\t" + line) == [line]
+
+
+def test_the_listing_guard_is_not_vacuous():
+    assert second_build_problems("\tgo test ./...") == [
+        "no `go test -list` recipe found"]

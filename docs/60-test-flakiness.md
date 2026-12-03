@@ -174,7 +174,10 @@ Go compiler about 12 GB plain and 14 to 18 GB under `-race` (go1.27.4,
 darwin/arm64, from a cold build cache), on a 16 GB runner. `GOMEMLIMIT` did not
 help. The job adds a 16 GB swap file before the first compile, and
 `python/tests/test_ci_race_swap.py` fails if that step is removed or moved after
-a test step. The lasting fix belongs in sqlglot-go.
+a test step. Swap alone was not enough: one leg still ran to the job's 45-minute
+limit. Each server shard had been compiling twice, once without `-race` only to
+list test names, about five minutes of a 14-minute passing leg, so the list now
+comes from the race build. The lasting fix belongs in sqlglot-go.
 
 **`scripts/check_test_flakiness.py --strict`**, in `make check` and in the
 `witnesses` CI job, is the static half. It flags three things:
