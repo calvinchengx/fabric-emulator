@@ -90,10 +90,12 @@ asynchronous — so it is covered without being a separate fix.
 Documented LROs the emulator does **not implement at all**. These are not wrong
 shapes, and a sweep for wrong shapes will not find them:
 
-* **Load Table** (`…/lakehouses/{id}/tables/{name}/load`)
-* **`sqlEndpoints/{id}/refreshMetadata`**
 * Mirroring **start / stop / status** (`startMirroring`, `stopMirroring`,
   `getMirroringStatus`) — the emulator has its own `refreshMirror` instead
+
+Two entries have since left that list. **Load Table** is implemented, always as
+the documented 202. `sqlEndpoints/{id}/refreshMetadata` is implemented as the
+plain 200 a tenant answered, and a 501 where no SQL engine is attached.
 
 ## Not claimed
 

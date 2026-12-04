@@ -91,6 +91,9 @@ type Operation struct {
 	CompleteAt int64  // epoch seconds on the emulator clock
 	ResultRef  string // e.g. item id the operation produced
 	FailWith   string // non-empty forces Failed with this errorCode
+	// FailMessage says why, when the emulator knows; empty is reported as the
+	// generic message.
+	FailMessage string
 }
 
 // PercentCompleteAt reports progress the way a tenant does, which is NOT a

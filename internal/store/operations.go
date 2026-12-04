@@ -16,8 +16,8 @@ func (s *Store) CreateOperation(op *Operation) error {
 		op.CompleteAt = op.CreatedAt
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO operations (id, kind, created_at, complete_at, result_ref, fail_with) VALUES (?,?,?,?,?,?)`,
-		op.ID, op.Kind, op.CreatedAt, op.CompleteAt, op.ResultRef, op.FailWith)
+		`INSERT INTO operations (id, kind, created_at, complete_at, result_ref, fail_with, fail_message) VALUES (?,?,?,?,?,?,?)`,
+		op.ID, op.Kind, op.CreatedAt, op.CompleteAt, op.ResultRef, op.FailWith, op.FailMessage)
 	return err
 }
 
@@ -25,8 +25,8 @@ func (s *Store) CreateOperation(op *Operation) error {
 func (s *Store) GetOperation(id string) (*Operation, error) {
 	op := &Operation{}
 	err := s.db.QueryRow(
-		`SELECT id, kind, created_at, complete_at, result_ref, fail_with FROM operations WHERE id = ?`, id).
-		Scan(&op.ID, &op.Kind, &op.CreatedAt, &op.CompleteAt, &op.ResultRef, &op.FailWith)
+		`SELECT id, kind, created_at, complete_at, result_ref, fail_with, fail_message FROM operations WHERE id = ?`, id).
+		Scan(&op.ID, &op.Kind, &op.CreatedAt, &op.CompleteAt, &op.ResultRef, &op.FailWith, &op.FailMessage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

@@ -196,6 +196,15 @@ WHERE item_id = ? AND (rel_path = ? OR rel_path LIKE ? || '/%')`,
 	return nil
 }
 
+// HasOneLakeDescendants reports whether any path lies under dir.
+func (s *Store) HasOneLakeDescendants(itemID, dir string) (bool, error) {
+	var found bool
+	// "0" is the byte after "/", so the range is exactly the paths below dir.
+	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM onelake_paths WHERE item_id = ? AND rel_path > ? AND rel_path < ?)`,
+		itemID, dir+"/", dir+"0").Scan(&found)
+	return found, err
+}
+
 // ListOneLakePaths returns paths under prefix ("" = whole item). Non-recursive
 // listings collapse deeper entries to their first-level directory.
 func (s *Store) ListOneLakePaths(itemID, prefix string, recursive bool) ([]*OneLakePath, error) {

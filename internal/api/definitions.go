@@ -150,9 +150,8 @@ var typedCollections = map[string]string{
 	// create/get/list/update/delete and the definition round trip work at the
 	// URL the reference prints, because the generic implementation already
 	// handles the type. It does NOT bring the workload behind it: a Data Agent
-	// does not answer questions here, and `sqlEndpoints/{id}/refreshMetadata` is
-	// still unimplemented. docs/parity.md states that boundary rather than
-	// leaving the working CRUD to imply the rest.
+	// does not answer questions here. docs/parity.md states that boundary rather
+	// than leaving the working CRUD to imply the rest.
 	//
 	// Every type is taken from internal/store/itemtypes.go and every segment
 	// from its own reference page: the spellings are not derivable from the type

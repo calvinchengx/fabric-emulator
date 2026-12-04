@@ -154,8 +154,8 @@ type Config struct {
 	// no fourth exists. Already-async surfaces (updateDefinition, commitToGit,
 	// updateFromGit, assign/unassignToCapacity, provision/deprovision
 	// identity, deploy, job instances) were confirmed async and needed
-	// nothing. Two documented LROs are NOT implemented at all and so are out of
-	// scope here rather than fixed: Load Table and sqlEndpoints refreshMetadata.
+	// nothing. Load Table
+	// is always a 202 and needs no forcing.
 	//
 	// Off by default: the synchronous answers are equally legal and are what
 	// most calls see. The point is that the other half is reachable at all.
