@@ -126,17 +126,12 @@ func nextCommitVersion(st *store.Store, itemID, root string) (int, error) {
 
 func commitFileName(version int) string { return fmt.Sprintf("%020d.json", version) }
 
-// commitJSON builds one _delta_log commit. protocol/metaData are written on the
-// first commit and on an overwrite (which may change the schema); an append
-// carries only its add action, as Delta writers do.
-func commitJSON(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64) []byte {
-	return commitJSONMeta(cols, kinds, dataFile, size, rows, removes, version, nowMillis, false)
-}
-
-// commitJSONMeta is commitJSON with the choice of restating the schema. A
-// versioned warehouse table restates it on EVERY commit: an ALTER TABLE changes
-// the schema without removing a file, and a replay that stops at that commit has
-// to see the new columns.
+// commitJSONMeta builds one _delta_log commit. protocol/metaData are written on
+// the first commit and when files are removed (an overwrite may change the
+// schema); an append carries only its add action, as Delta writers do. forceMeta
+// restates the schema regardless: a versioned warehouse table does so on EVERY
+// commit, because an ALTER TABLE changes the schema without removing a file, and
+// a replay that stops at that commit has to see the new columns.
 func commitJSONMeta(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64, forceMeta bool) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

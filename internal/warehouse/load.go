@@ -367,7 +367,7 @@ func parquetColType(t parquet.Type) (out colType, unsigned32 bool, err error) {
 		case *format.TimestampType:
 			return colType{kind: kindTimestamp}, false, nil
 		case *format.TimeType:
-			return out, false, errors.New("Delta has no time-of-day type")
+			return out, false, errors.New("there is no time-of-day type in Delta")
 		case *format.IntType:
 			switch {
 			case l.BitWidth == 64 && !l.IsSigned:

@@ -292,7 +292,7 @@ func TestLoadParquetRefusals(t *testing.T) {
 	}{
 		{"nested", parquet.Group{"x": parquet.Int(32)}, "nested or repeated"},
 		{"repeated", parquet.Repeated(parquet.Int(32)), "nested or repeated"},
-		{"time of day", parquet.Time(parquet.Microsecond), "no time-of-day type"},
+		{"time of day", parquet.Time(parquet.Microsecond), "no time-of-day type in Delta"},
 		{"uint64", parquet.Uint(64), "unsigned 64-bit"},
 		{"wide decimal", parquet.Decimal(2, 40, parquet.ByteArrayType), "beyond Delta's 38"},
 		{"int96", parquet.Leaf(parquet.Int96Type), "INT96 is not implemented"},
