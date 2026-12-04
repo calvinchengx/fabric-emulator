@@ -10,8 +10,8 @@
     "check_route_coverage.py <recording> --update and let the diff",
     "be the review."
   ],
-  "exercised": 116,
-  "registered": 189,
+  "exercised": 117,
+  "registered": 190,
   "notYetExercised": [
     "DELETE /v1/deploymentPipelines/{pid}/roleAssignments/{prid}",
     "DELETE /v1/mcp/core",

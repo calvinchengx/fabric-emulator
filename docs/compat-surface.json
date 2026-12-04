@@ -28,7 +28,7 @@
     "cliFlags": 30,
     "envVars": 42,
     "goAPI": 51,
-    "routes": 1071
+    "routes": 1072
   },
   "subcommands": [
     "healthcheck",
@@ -1127,6 +1127,7 @@
     "POST /v1/workspaces/{}/lakehouses/{}/livyapi/versions/{}/{}",
     "POST /v1/workspaces/{}/lakehouses/{}/materializedlakeviews",
     "POST /v1/workspaces/{}/lakehouses/{}/materializedlakeviews/{}/refresh",
+    "POST /v1/workspaces/{}/lakehouses/{}/tables/{}/load",
     "POST /v1/workspaces/{}/lakehouses/{}/updateDefinition",
     "POST /v1/workspaces/{}/lineage",
     "POST /v1/workspaces/{}/maps",

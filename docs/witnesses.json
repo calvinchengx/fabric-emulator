@@ -236,6 +236,15 @@
       "go:TestDeploymentPipelineRoleAssignments"
     ]
   },
+  "lakehouse-load-table-post-lakehouses-id-tables-name-load": {
+    "section": "Data Engineering (`data-engineering/`)",
+    "claim": "**Lakehouse Load Table** (`POST …/lakehouses/{id}/tables/{name}/load`)",
+    "witnesses": [
+      "ci:fabric-cli",
+      "go:TestLoadTable",
+      "go:TestLoadTableFailsTheOperation"
+    ]
+  },
   "entra-oauth2-tokens-jwks-client-credentials": {
     "section": "Identity & security (`security/`, `admin/`)",
     "claim": "Entra OAuth2 tokens / JWKS / client-credentials",

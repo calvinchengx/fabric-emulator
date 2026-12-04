@@ -47,7 +47,7 @@ A release note is not a substitute, and
 [`scripts/check_doc_drift.py`](../scripts/check_doc_drift.py) already says why
 in its own source: `docs/release-notes/` is skipped outright, because a note
 describes the tree *at its tag* and editing it to match today would falsify a
-historical record. So a reader who wanted to know what `silent: 563` counts, or
+historical record. So a reader who wanted to know what `silent: 562` counts, or
 what the denominator of a coverage ratio was, had exactly one route to the
 answer — read the checker.
 
@@ -78,7 +78,7 @@ the two prefixes a recording can ever prove. Not the published reference pages
 `third_party/fabric-rest-api-specs` and `third_party/powerbi-rest-swagger`.
 
 ```
-1002 documented  =  422 served  +  17 refused  +  563 silent
+1002 documented  =  423 served  +  17 refused  +  562 silent
 ```
 
 Three states, and only three:
@@ -335,8 +335,8 @@ recordings produced by eleven e2e suites.
 
 **This matters for a practical reason.** Running the recording-bound gates with
 no recording does not report "clean" — it reports *wrongly*. With no arguments,
-`check_surface_ledger.py` measures 0 refusals and 580 silent operations
-(the 17 measured refusals fall back into silent, 563 + 17 = 580), disagrees
+`check_surface_ledger.py` measures 0 refusals and 579 silent operations
+(the 17 measured refusals fall back into silent, 562 + 17 = 579), disagrees
 with the committed baseline on all 17, and `--strict` **exits 1**.
 `check_route_coverage.py` refuses to run at all without a recording argument.
 Neither is broken; both are telling you the input is missing. Do not read
@@ -414,7 +414,7 @@ complete:
 - **Nothing here is about behaviour.** All four gates are shape and presence.
   The parity map, `docs/witnesses.json` and the client witnesses in
   [24](24-parity-completion.md) are where "does it really work" lives.
-- **The silent set is not a backlog.** 563 operations are unimplemented and
+- **The silent set is not a backlog.** 562 operations are unimplemented and
   unasked-about, and most of them are correctly so — the surface this emulator
   implements is self-selected, as the parity map explains.
 - **One ledger still publishes counts no gate holds**:

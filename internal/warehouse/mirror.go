@@ -75,6 +75,8 @@ const (
 	kindBinary
 	kindInt
 	kindDecimal
+	kindShort
+	kindFloat
 )
 
 // colType is a column's Delta type. A decimal cannot be described by a kind
@@ -314,6 +316,10 @@ func leafFor(t colType) parquet.Node {
 		}
 	}
 	switch t.kind {
+	case kindShort:
+		return parquet.Int(16)
+	case kindFloat:
+		return parquet.Leaf(parquet.FloatType)
 	case kindLong:
 		return parquet.Leaf(parquet.Int64Type)
 	case kindInt:
@@ -362,8 +368,18 @@ func coerce(v any, t colType) any {
 		case float32:
 			return float64(f)
 		}
+	case kindShort:
+		if n, ok := v.(int16); ok {
+			return int32(n)
+		}
+	case kindFloat:
+		if f, ok := v.(float32); ok {
+			return f
+		}
 	case kindInt:
 		switch n := v.(type) {
+		case int16:
+			return int32(n)
 		case int32:
 			return n
 		case int64:
@@ -545,6 +561,10 @@ func deltaTypeName(t colType) string {
 		return fmt.Sprintf("decimal(%d,%d)", t.precision, t.scale)
 	}
 	switch t.kind {
+	case kindShort:
+		return "short"
+	case kindFloat:
+		return "float"
 	case kindLong:
 		return "long"
 	case kindInt:

@@ -48,7 +48,7 @@ services:
       - ./recording:/recording
     networks:
       default:
-        aliases: ["api.fabric.microsoft.com"]
+        aliases: ["api.fabric.microsoft.com", "onelake.dfs.fabric.microsoft.com"]
 
   client:
     build: { context: ../.., dockerfile: e2e/fabric-cli/Dockerfile }

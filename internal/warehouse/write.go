@@ -43,7 +43,11 @@ func WriteDeltaTableAs(attr store.Attribution, st *store.Store, wsID, itemID, na
 		return fmt.Errorf("delta write %q: unknown mode %q", name, mode)
 	}
 
-	kinds := inferKinds(tbl)
+	return writeDelta(attr, st, wsID, itemID, name, mode, tbl, inferKinds(tbl))
+}
+
+// writeDelta commits tbl under the column types the caller settled on.
+func writeDelta(attr store.Attribution, st *store.Store, wsID, itemID, name, mode string, tbl *Table, kinds []colType) error {
 	pq, err := encodeParquet(tbl, kinds)
 	if err != nil {
 		return err
@@ -71,7 +75,10 @@ func WriteDeltaTableAs(attr store.Attribution, st *store.Store, wsID, itemID, na
 	return st.CreateOneLakePathAs(attr, &store.OneLakePath{
 		WorkspaceID: wsID, ItemID: itemID,
 		RelPath: path.Join(root, "_delta_log", commitFileName(version)),
-		Content: commitJSON(tbl.Columns, kinds, dataFile, len(pq), len(tbl.Rows), removes, version, st.Now()*1000),
+		// An overwrite restates the schema even when it has no file to remove
+		// (an emptied table), or the new rows would be read under the old one.
+		Content: commitJSONMeta(tbl.Columns, kinds, dataFile, len(pq), len(tbl.Rows), removes, version,
+			st.Now()*1000, mode == WriteOverwrite),
 	}, false)
 }
 
@@ -119,17 +126,12 @@ func nextCommitVersion(st *store.Store, itemID, root string) (int, error) {
 
 func commitFileName(version int) string { return fmt.Sprintf("%020d.json", version) }
 
-// commitJSON builds one _delta_log commit. protocol/metaData are written on the
-// first commit and on an overwrite (which may change the schema); an append
-// carries only its add action, as Delta writers do.
-func commitJSON(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64) []byte {
-	return commitJSONMeta(cols, kinds, dataFile, size, rows, removes, version, nowMillis, false)
-}
-
-// commitJSONMeta is commitJSON with the choice of restating the schema. A
-// versioned warehouse table restates it on EVERY commit: an ALTER TABLE changes
-// the schema without removing a file, and a replay that stops at that commit has
-// to see the new columns.
+// commitJSONMeta builds one _delta_log commit. protocol/metaData are written on
+// the first commit and when files are removed (an overwrite may change the
+// schema); an append carries only its add action, as Delta writers do. forceMeta
+// restates the schema regardless: a versioned warehouse table does so on EVERY
+// commit, because an ALTER TABLE changes the schema without removing a file, and
+// a replay that stops at that commit has to see the new columns.
 func commitJSONMeta(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64, forceMeta bool) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

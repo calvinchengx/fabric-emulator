@@ -551,6 +551,30 @@ if fab mkdir "$WS/.managedidentities/ignored.ManagedIdentity" 2>/dev/null; then
 fi
 echo "    refused as expected: the LRO serves no result document"
 
+echo "==> lakehouse Load Table through fab's typed verb"
+# `fab table load` POSTs the documented request and polls the operation. The
+# verdict on the table is read back with `fab table schema`, which fetches the
+# Delta log over OneLake and never asks the load surface anything.
+LT="$WS/lake.Lakehouse"
+mkdir -p /tmp/load/good /tmp/load/other
+printf 'id,full name\n1,ann\n2,bob\n' > /tmp/load/good/people.csv
+printf 'id\n3\n' > /tmp/load/other/ids.csv
+fab mkdir "$LT/Files/load" || fail "mkdir Files/load"
+fab cp /tmp/load/good/people.csv "$LT/Files/load/people.csv" -f || fail "upload people.csv"
+fab cp /tmp/load/other/ids.csv "$LT/Files/load/ids.csv" -f || fail "upload ids.csv"
+fab table load "$LT/Tables/people" --file "$LT/Files/load/people.csv" || fail "table load"
+SCHEMA=$(fab table schema "$LT/Tables/people") || fail "table schema after load"
+echo "$SCHEMA"
+echo "$SCHEMA" | grep -q "full_name" || fail "loaded table lacks the sanitised column"
+fab table load "$LT/Tables/people" --file "$LT/Files/load/people.csv" --mode append || fail "table load append"
+
+echo "==> an append whose columns differ fails the operation, and fab reports why"
+if OUT=$(fab table load "$LT/Tables/people" --file "$LT/Files/load/ids.csv" --mode append 2>&1); then
+  echo "$OUT"; fail "a mismatched append was reported as a success"
+fi
+echo "$OUT"
+echo "$OUT" | tr '\n' ' ' | grep -q "cannot append to table" || fail "the failure does not say why"
+
 echo "==> rm an item, then the workspace"
 fab rm "$WS/nb.Notebook" -f || fail "rm item"
 fab exists "$WS/nb.Notebook" | grep -qi false || fail "item still exists after rm"

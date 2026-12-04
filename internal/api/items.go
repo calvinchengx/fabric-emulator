@@ -336,6 +336,9 @@ func (a *API) getOperation(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	}
 	if body.Status == store.OpFailed {
 		body.Error = &operationError{ErrorCode: op.FailWith, Message: "The operation failed."}
+		if op.FailMessage != "" {
+			body.Error.Message = op.FailMessage
+		}
 	}
 	// The polling headers, per the documented samples. `x-ms-operation-id` is on
 	// every poll; `Location` MOVES — it names the state URL while the operation

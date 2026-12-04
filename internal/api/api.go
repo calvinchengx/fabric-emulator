@@ -23,6 +23,10 @@ import (
 
 // API bundles the dependencies of the /v1 surface.
 type API struct {
+	// loadMu serializes table loads: two commits racing for one Delta version
+	// would otherwise both succeed and one would be lost.
+	loadMu sync.Mutex
+
 	// mwc holds the MWC tokens issued for XMLA, each bound to its principal.
 	mwc mwcTokens
 
@@ -235,6 +239,7 @@ func (a *API) Register(mux *http.ServeMux) {
 		a.withAuth(a.getDataAccessMode))
 	mux.HandleFunc("PUT /v1/workspaces/{wid}/sqlEndpoints/{epid}/_emulator/dataAccessMode",
 		a.withAuth(a.putDataAccessMode))
+	mux.HandleFunc("POST /v1/workspaces/{wid}/lakehouses/{iid}/tables/{table}/load", a.withAuth(a.loadTable))
 	mux.HandleFunc("PATCH /v1/workspaces/{wid}/items/{iid}", a.withAuth(a.updateItem))
 	mux.HandleFunc("DELETE /v1/workspaces/{wid}/items/{iid}", a.withAuth(a.deleteItem))
 
@@ -486,6 +491,11 @@ func (a *API) startOperationWithID(w http.ResponseWriter, r *http.Request, id, k
 	delay, failWith := a.nextOpFate()
 	op := &store.Operation{ID: id, Kind: kind, ResultRef: resultRef, FailWith: failWith}
 	op.CompleteAt = a.Store.Now() + delay
+	a.acceptOperation(w, r, op)
+}
+
+// acceptOperation records op and writes its 202 envelope.
+func (a *API) acceptOperation(w http.ResponseWriter, r *http.Request, op *store.Operation) {
 	if err := a.Store.CreateOperation(op); err != nil {
 		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return

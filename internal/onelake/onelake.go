@@ -233,6 +233,17 @@ func (s *Service) resolveRead(itemID, rel, principalID string) (*store.OneLakePa
 		return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
 	}
 	if sc == nil {
+		// A directory exists as soon as something is under it. Writers inside
+		// the emulator (Load Table, Copy, mirroring) put files without a row for
+		// each folder, and `fab table schema` stats the table folder first.
+		under, err := s.Store.HasOneLakeDescendants(itemID, rel)
+		if err != nil {
+			return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
+		}
+		if under {
+			now := s.Store.Now()
+			return &store.OneLakePath{ItemID: itemID, RelPath: rel, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
+		}
 		return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The path does not exist."}
 	}
 	if sc.IsExternalTarget() {

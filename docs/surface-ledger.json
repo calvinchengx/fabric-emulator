@@ -8,9 +8,9 @@
     "also a diff somebody reviews."
   ],
   "documented": 1002,
-  "served": 422,
+  "served": 423,
   "refused": 17,
-  "silent": 563,
+  "silent": 562,
   "servedOperations": [
     "DELETE /v1/admin/domains/{domainId}",
     "DELETE /v1/deploymentPipelines/{deploymentPipelineId}",
@@ -364,6 +364,7 @@
     "POST /v1/workspaces/{workspaceId}/kqlQuerysets/{kqlQuerysetId}/updateDefinition",
     "POST /v1/workspaces/{workspaceId}/lakehouses",
     "POST /v1/workspaces/{workspaceId}/lakehouses/{lakehouseId}/getDefinition",
+    "POST /v1/workspaces/{workspaceId}/lakehouses/{lakehouseId}/tables/{tableName}/load",
     "POST /v1/workspaces/{workspaceId}/lakehouses/{lakehouseId}/updateDefinition",
     "POST /v1/workspaces/{workspaceId}/maps",
     "POST /v1/workspaces/{workspaceId}/maps/{mapId}/getDefinition",
