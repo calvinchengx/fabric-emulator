@@ -28,7 +28,10 @@ description = "Microsoft's Fabric CLI (fab), driven against the emulator. Contai
 # ms-fabric-cli's own floor. Kept narrow on purpose: this project exists to
 # install one tool into one image, not to be portable.
 requires-python = ">=3.12"
-dependencies = ["ms-fabric-cli>=1.2"]
+dependencies = [
+    "ms-fabric-cli>=1.2",
+    "pyarrow>=23.0.1,<26",
+]
 
 [tool.uv]
 # There is no package here to build; this file is a lockfile anchor.

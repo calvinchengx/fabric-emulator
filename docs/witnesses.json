@@ -242,7 +242,9 @@
     "witnesses": [
       "ci:fabric-cli",
       "go:TestLoadTable",
-      "go:TestLoadTableFailsTheOperation"
+      "go:TestLoadTableFailsTheOperation",
+      "go:TestInt96IsATimestamp",
+      "go:TestWriteHonoursTheTablesOwnMetadata"
     ]
   },
   "entra-oauth2-tokens-jwks-client-credentials": {

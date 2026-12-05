@@ -48,6 +48,9 @@ func WriteDeltaTableAs(attr store.Attribution, st *store.Store, wsID, itemID, na
 
 // writeDelta commits tbl under the column types the caller settled on.
 func writeDelta(attr store.Attribution, st *store.Store, wsID, itemID, name, mode string, tbl *Table, kinds []colType) error {
+	if err := checkWritable(st, itemID, name, mode, tbl); err != nil {
+		return err
+	}
 	pq, err := encodeParquet(tbl, kinds)
 	if err != nil {
 		return err
