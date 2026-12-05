@@ -575,6 +575,31 @@ fi
 echo "$OUT"
 echo "$OUT" | tr '\n' ' ' | grep -q "cannot append to table" || fail "the failure does not say why"
 
+echo "==> Spark's INT96 timestamps load as timestamps"
+# pyarrow writes the file the way Spark does by default, loads it through fab,
+# and reads the committed data file back. Both ends are somebody else's Parquet
+# implementation, so a timestamp this emulator misread cannot agree with itself.
+python3 - <<'PY' || fail "write the INT96 file"
+import datetime as dt, pyarrow as pa, pyarrow.parquet as pq
+at = pa.array([dt.datetime(2024, 3, 5, 13, 45, 6, 123456), dt.datetime(1969, 12, 31, 23, 59, 59, 500000), None], pa.timestamp("us"))
+pq.write_table(pa.table({"at": at}), "/tmp/load/events.parquet", use_deprecated_int96_timestamps=True)
+assert pq.ParquetFile("/tmp/load/events.parquet").schema.column(0).physical_type == "INT96"
+PY
+fab cp /tmp/load/events.parquet "$LT/Files/load/events.parquet" -f || fail "upload events.parquet"
+fab table load "$LT/Tables/events" --file "$LT/Files/load/events.parquet" --format format=parquet || fail "load INT96 file"
+SCHEMA=$(fab table schema "$LT/Tables/events") || fail "table schema after INT96 load"
+echo "$SCHEMA"
+echo "$SCHEMA" | grep -qi "timestamp" || fail "the INT96 column is not a timestamp"
+fab cp "$LT/Tables/events/part-0.parquet" /tmp/load/events-back.parquet -f || fail "download the data file"
+python3 - <<'PY' || fail "the loaded instants differ from the ones written"
+import datetime as dt, pyarrow.parquet as pq
+got = pq.read_table("/tmp/load/events-back.parquet").column("at").to_pylist()
+got = [v and v.replace(tzinfo=None) for v in got]
+want = [dt.datetime(2024, 3, 5, 13, 45, 6, 123456), dt.datetime(1969, 12, 31, 23, 59, 59, 500000), None]
+assert got == want, got
+print("    pyarrow reads back the instants it wrote:", got)
+PY
+
 echo "==> rm an item, then the workspace"
 fab rm "$WS/nb.Notebook" -f || fail "rm item"
 fab exists "$WS/nb.Notebook" | grep -qi false || fail "item still exists after rm"

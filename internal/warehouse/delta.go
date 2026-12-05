@@ -16,6 +16,7 @@ import (
 
 	"github.com/calvinchengx/fabric-emulator/internal/store"
 	"github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/format"
 )
 
@@ -678,6 +679,10 @@ func goValue(v parquet.Value, lt *format.LogicalType) any {
 		return v.Int32()
 	case parquet.Int64:
 		return v.Int64()
+	case parquet.Int96:
+		// Spark's default timestamp encoding, and the one physical type that
+		// carries no annotation to say so.
+		return Timestamp{T: int96Time(v.Int96())}
 	case parquet.Float:
 		// float32, not float64. Fabric maps Delta FLOAT/REAL to `real` and
 		// DOUBLE to `float`; widening here made both reflect as `float`, so a
@@ -722,6 +727,17 @@ func timestampTime(n int64, ts *format.TimestampType) time.Time {
 	default: // Micros is the Delta/Spark default
 		return time.UnixMicro(n).UTC()
 	}
+}
+
+// julianUnixEpoch is the Julian day number of 1970-01-01.
+const julianUnixEpoch = 2440588
+
+// int96Time decodes an INT96 timestamp: nanoseconds within the day in the low
+// eight bytes, the Julian day in the high four. Seconds and nanoseconds are kept
+// apart because a count of nanoseconds since 1970 overflows outside 1678-2262.
+func int96Time(v deprecated.Int96) time.Time {
+	nanos := int64(uint64(v[0]) | uint64(v[1])<<32)
+	return time.Unix((int64(v[2])-julianUnixEpoch)*86400, nanos).UTC()
 }
 
 // decimalValue decodes one DECIMAL value. Parquet allows four physical
