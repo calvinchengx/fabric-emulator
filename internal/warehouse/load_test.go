@@ -295,7 +295,6 @@ func TestLoadParquetRefusals(t *testing.T) {
 		{"time of day", parquet.Time(parquet.Microsecond), "no time-of-day type in Delta"},
 		{"uint64", parquet.Uint(64), "unsigned 64-bit"},
 		{"wide decimal", parquet.Decimal(2, 40, parquet.ByteArrayType), "beyond Delta's 38"},
-		{"int96", parquet.Leaf(parquet.Int96Type), "INT96 is not implemented"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, ws, it := loadFixture(t)

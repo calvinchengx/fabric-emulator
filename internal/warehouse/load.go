@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -90,9 +89,10 @@ func LoadTable(attr store.Attribution, st *store.Store, wsID, itemID, name, mode
 			return err
 		}
 		if existing != nil {
-			if len(existing.partitions) > 0 {
-				return dataErrf("table %q is partitioned by %s, and appending to a partitioned table is not implemented",
-					name, strings.Join(existing.partitions, ", "))
+			// A partitioned table's files leave the partition columns out, so
+			// comparing columns would give the wrong reason.
+			if err := checkWritable(st, itemID, name, mode, all.tbl); err != nil {
+				return err
 			}
 			if err := alignTo(&all, existing.names, existing.types); err != nil {
 				return dataErrf("cannot append to table %q: %v", name, err)
@@ -147,53 +147,25 @@ func alignTo(part *loaded, names, types []string) error {
 }
 
 type existingTable struct {
-	names, types, partitions []string
+	names, types []string
 }
 
 // tableSchema is the latest metaData of the Delta log under root, or nil when no
 // table is there yet.
 func tableSchema(st *store.Store, itemID, root string) (*existingTable, error) {
-	entries, err := st.ListOneLakePaths(itemID, path.Join(root, "_delta_log"), false)
+	meta, commits, entries, err := latestMetaData(st, itemID, root)
 	if err != nil {
 		return nil, err
 	}
-	var commits []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.RelPath, ".json") {
-			commits = append(commits, e.RelPath)
-		}
-	}
-	if len(commits) == 0 {
-		if len(entries) > 0 {
+	if commits == 0 {
+		if entries > 0 {
 			return nil, dataErrf("the Delta log under %s holds no JSON commit, so its schema cannot be read", root)
 		}
 		return nil, nil
 	}
-	sort.Strings(commits)
 	var schemaString string
-	var partitions []string
-	for _, c := range commits {
-		p, err := st.GetOneLakePath(itemID, c)
-		if err != nil {
-			return nil, err
-		}
-		for _, line := range bytes.Split(p.Content, []byte("\n")) {
-			var action struct {
-				MetaData *struct {
-					SchemaString     string   `json:"schemaString"`
-					PartitionColumns []string `json:"partitionColumns"`
-				} `json:"metaData"`
-			}
-			if len(bytes.TrimSpace(line)) == 0 {
-				continue
-			}
-			if err := json.Unmarshal(line, &action); err != nil {
-				return nil, dataErrf("%s is not a Delta commit: %v", c, err)
-			}
-			if action.MetaData != nil {
-				schemaString, partitions = action.MetaData.SchemaString, action.MetaData.PartitionColumns
-			}
-		}
+	if meta != nil {
+		schemaString = meta.SchemaString
 	}
 	var schema struct {
 		Fields []struct {
@@ -204,7 +176,7 @@ func tableSchema(st *store.Store, itemID, root string) (*existingTable, error) {
 	if err := json.Unmarshal([]byte(schemaString), &schema); err != nil || len(schema.Fields) == 0 {
 		return nil, dataErrf("the Delta log under %s records no readable schema", root)
 	}
-	out := &existingTable{partitions: partitions}
+	out := &existingTable{}
 	for _, f := range schema.Fields {
 		// A primitive's type is a JSON string; a nested one is an object, kept
 		// verbatim so it can never equal a loaded column's type.
@@ -349,7 +321,30 @@ func readLoadParquet(data []byte) (loaded, error) {
 			}
 		}
 	}
+	if err := checkInt96Calendar(pf, tbl); err != nil {
+		return loaded{}, err
+	}
 	return loaded{tbl: tbl, kinds: kinds}, nil
+}
+
+// checkInt96Calendar refuses the INT96 values that cannot be taken at face
+// value: Spark marks a file it wrote in the old hybrid calendar, and its
+// timestamps before 1900 then need a rebase that is not implemented.
+func checkInt96Calendar(pf *parquet.File, tbl *Table) error {
+	if _, legacy := pf.Lookup("org.apache.spark.legacyINT96"); !legacy {
+		return nil
+	}
+	for i, f := range pf.Schema().Fields() {
+		if f.Type().Kind() != parquet.Int96 {
+			continue
+		}
+		for _, row := range tbl.Rows {
+			if ts, ok := row[i].(Timestamp); ok && ts.T.Year() < 1900 {
+				return fmt.Errorf("column %q holds a timestamp before 1900 in Spark's legacy calendar, and rebasing it is not implemented", f.Name())
+			}
+		}
+	}
+	return nil
 }
 
 // parquetColType maps a Parquet leaf onto the Delta type that holds all of its
@@ -389,6 +384,8 @@ func parquetColType(t parquet.Type) (out colType, unsigned32 bool, err error) {
 		return colType{kind: kindInt}, false, nil
 	case parquet.Int64:
 		return colType{kind: kindLong}, false, nil
+	case parquet.Int96:
+		return colType{kind: kindTimestamp}, false, nil
 	case parquet.Float:
 		return colType{kind: kindFloat}, false, nil
 	case parquet.Double:
