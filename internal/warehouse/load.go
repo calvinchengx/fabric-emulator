@@ -91,7 +91,7 @@ func LoadTable(attr store.Attribution, st *store.Store, wsID, itemID, name, mode
 		if existing != nil {
 			// A partitioned table's files leave the partition columns out, so
 			// comparing columns would give the wrong reason.
-			if err := checkWritable(st, itemID, name, mode, all.tbl); err != nil {
+			if _, err := checkWritable(st, itemID, name, mode, all.tbl); err != nil {
 				return err
 			}
 			if err := alignTo(&all, existing.names, existing.types); err != nil {
@@ -153,19 +153,19 @@ type existingTable struct {
 // tableSchema is the latest metaData of the Delta log under root, or nil when no
 // table is there yet.
 func tableSchema(st *store.Store, itemID, root string) (*existingTable, error) {
-	meta, commits, entries, err := latestMetaData(st, itemID, root)
+	state, err := latestMetaData(st, itemID, root)
 	if err != nil {
 		return nil, err
 	}
-	if commits == 0 {
-		if entries > 0 {
+	if state.commits == 0 {
+		if state.entries > 0 {
 			return nil, dataErrf("the Delta log under %s holds no JSON commit, so its schema cannot be read", root)
 		}
 		return nil, nil
 	}
 	var schemaString string
-	if meta != nil {
-		schemaString = meta.SchemaString
+	if state.meta != nil {
+		schemaString = state.meta.SchemaString
 	}
 	var schema struct {
 		Fields []struct {

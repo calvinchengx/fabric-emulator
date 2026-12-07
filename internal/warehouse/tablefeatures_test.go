@@ -152,6 +152,11 @@ func TestWriteHonoursTheTablesOwnMetadata(t *testing.T) {
 		{"append to append-only", nil, map[string]any{"delta.appendOnly": "true"}, WriteAppend, "a\n1\n", ""},
 		{"overwrite of append-only", nil, map[string]any{"delta.appendOnly": "TRUE"}, WriteOverwrite, "a\n1\n", "append-only"},
 		{"overwrite of column mapping", nil, map[string]any{"delta.columnMapping.mode": "name"}, WriteOverwrite, "a\n1\n", ""},
+		{"overwrite of check constraints", nil, map[string]any{"delta.constraints.c": "a > 0"}, WriteOverwrite, "a\n1\n", "cannot overwrite table \"t\": it has CHECK constraints (c)"},
+		{"overwrite of invariant", meta("delta.invariants"), nil, WriteOverwrite, "a\n1\n", "cannot overwrite table \"t\": column \"a\" has an invariant"},
+		{"overwrite of generated", meta("delta.generationExpression"), nil, WriteOverwrite, "a\n1\n", "has a generation expression"},
+		{"overwrite of identity", meta("delta.identity.start"), nil, WriteOverwrite, "a\n1\n", "has an identity"},
+		{"overwrite of required leaves it empty", required, nil, WriteOverwrite, "a\n\"\"\n", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Load Table.
@@ -202,4 +207,108 @@ func TestWriteRefusesASchemaItCannotRead(t *testing.T) {
 	putCommit(t, st, ws, it, "t", commitFileName(0), `{"metaData":{"schemaString":"nonsense"}}`)
 	refused(t, WriteDeltaTableAs(store.Attribution{}, st, ws, it, "t", WriteAppend,
 		&Table{Columns: []string{"a"}}), "its schema cannot be read")
+}
+
+// protocolTable is a Delta log whose first commit carries protocol and a
+// one-column metaData, as another engine would leave it.
+func protocolTable(t *testing.T, st *store.Store, ws, it string, protocol map[string]any) {
+	t.Helper()
+	p, err := json.Marshal(map[string]any{"protocol": protocol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := `{"metaData":{"id":"t-id","schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"a\",\"type\":\"string\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{}}}`
+	putCommit(t, st, ws, it, "t", commitFileName(0), string(p)+"\n"+m+"\n")
+}
+
+func TestWriteHonoursTheTablesProtocol(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		protocol map[string]any
+		want     string // empty: the write succeeds
+	}{
+		{"legacy writer version", map[string]any{"minReaderVersion": 2, "minWriterVersion": 6}, ""},
+		{"supported features", map[string]any{"minReaderVersion": 3, "minWriterVersion": 7,
+			"writerFeatures": []string{"appendOnly", "changeDataFeed", "vacuumProtocolCheck"}}, ""},
+		{"unsupported features", map[string]any{"minReaderVersion": 3, "minWriterVersion": 7,
+			"writerFeatures": []string{"rowTracking", "appendOnly", "deletionVectors"}},
+			"requires the writer features deletionVectors, rowTracking"},
+		{"future writer version", map[string]any{"minReaderVersion": 3, "minWriterVersion": 8}, "requires Delta writer version 8"},
+	} {
+		for _, mode := range []string{WriteAppend, WriteOverwrite} {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				// Load Table, and the activities' writer behind it.
+				st, ws, it := loadFixture(t)
+				protocolTable(t, st, ws, it, c.protocol)
+				err := load(st, ws, it, "t", mode, csvOpts, "a\n1\n")
+				if c.want == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				refused(t, err, c.want)
+				refused(t, WriteDeltaTableAs(store.Attribution{}, st, ws, it, "t", mode,
+					&Table{Columns: []string{"a"}, Rows: [][]any{{"1"}}}), c.want)
+				if v, err := nextCommitVersion(st, it, "Tables/t"); err != nil || v != 1 {
+					t.Fatalf("a refused write left commit %d (%v)", v, err)
+				}
+			})
+		}
+	}
+}
+
+func TestOverwriteKeepsTheTablesIdentity(t *testing.T) {
+	st, ws, it := loadFixture(t)
+	putCommit(t, st, ws, it, "t", commitFileName(0), `{"metaData":{"id":"spark-table","createdTime":1700000000000,`+
+		`"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"a\",\"type\":\"string\",\"nullable\":true,\"metadata\":{}}]}",`+
+		`"partitionColumns":["a"],"configuration":{"delta.enableChangeDataFeed":"true","delta.columnMapping.mode":"name","delta.columnMapping.maxColumnId":"1"}}}`)
+	if err := load(st, ws, it, "t", WriteOverwrite, csvOpts, "b\n1\n"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := latestMetaData(st, it, "Tables/t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := state.meta
+	if m.ID != "spark-table" || m.CreatedTime == nil || *m.CreatedTime != 1700000000000 {
+		t.Fatalf("id %q created %v: the overwrite made a new table", m.ID, m.CreatedTime)
+	}
+	if want := map[string]string{"delta.enableChangeDataFeed": "true"}; !reflect.DeepEqual(m.Configuration, want) {
+		t.Fatalf("configuration = %v, want %v", m.Configuration, want)
+	}
+	if len(m.PartitionColumns) != 0 {
+		t.Fatalf("partitioned by %v after an overwrite that restated the columns", m.PartitionColumns)
+	}
+	if got := readBack(t, st, it, "t"); !reflect.DeepEqual(got.Columns, []string{"b"}) {
+		t.Fatalf("columns = %v", got.Columns)
+	}
+	// A new table still gets an id of its own.
+	if err := load(st, ws, it, "u", WriteOverwrite, csvOpts, "b\n1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := latestMetaData(st, it, "Tables/u"); err != nil || state.meta.ID == "" || state.meta.ID == "spark-table" {
+		t.Fatalf("new table id %q (%v)", state.meta.ID, err)
+	}
+}
+
+// A versioned warehouse table restates its metaData on every commit, and it
+// stays one table throughout.
+func TestVersionCommitsKeepTheTablesIdentity(t *testing.T) {
+	st, ws, it := loadFixture(t)
+	tbl := &Table{Columns: []string{"a"}, Rows: [][]any{{int64(1)}}}
+	var ids []string
+	for range 3 {
+		if err := commitVersion(st, ws, it, "t", tbl, inferKinds(tbl)); err != nil {
+			t.Fatal(err)
+		}
+		state, err := latestMetaData(st, it, "Tables/t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, state.meta.ID)
+	}
+	if ids[0] == "" || ids[1] != ids[0] || ids[2] != ids[0] {
+		t.Fatalf("ids across commits = %v", ids)
+	}
 }
