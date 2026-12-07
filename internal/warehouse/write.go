@@ -48,7 +48,8 @@ func WriteDeltaTableAs(attr store.Attribution, st *store.Store, wsID, itemID, na
 
 // writeDelta commits tbl under the column types the caller settled on.
 func writeDelta(attr store.Attribution, st *store.Store, wsID, itemID, name, mode string, tbl *Table, kinds []colType) error {
-	if err := checkWritable(st, itemID, name, mode, tbl); err != nil {
+	prior, err := checkWritable(st, itemID, name, mode, tbl)
+	if err != nil {
 		return err
 	}
 	pq, err := encodeParquet(tbl, kinds)
@@ -81,7 +82,7 @@ func writeDelta(attr store.Attribution, st *store.Store, wsID, itemID, name, mod
 		// An overwrite restates the schema even when it has no file to remove
 		// (an emptied table), or the new rows would be read under the old one.
 		Content: commitJSONMeta(tbl.Columns, kinds, dataFile, len(pq), len(tbl.Rows), removes, version,
-			st.Now()*1000, mode == WriteOverwrite),
+			st.Now()*1000, mode == WriteOverwrite, prior),
 	}, false)
 }
 
@@ -135,7 +136,12 @@ func commitFileName(version int) string { return fmt.Sprintf("%020d.json", versi
 // restates the schema regardless: a versioned warehouse table does so on EVERY
 // commit, because an ALTER TABLE changes the schema without removing a file, and
 // a replay that stops at that commit has to see the new columns.
-func commitJSONMeta(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64, forceMeta bool) []byte {
+//
+// prior is the table's metadata before this commit, nil for a new table. A
+// restated metaData keeps its id, creation time and properties: Delta readers
+// (Spark streaming among them) treat a changed id as a different table. Column
+// mapping is the exception, since the restated schema carries no physical names.
+func commitJSONMeta(cols []string, kinds []colType, dataFile string, size, rows int, removes []string, version int, nowMillis int64, forceMeta bool, prior *deltaMetaData) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	_ = enc.Encode(commitInfoAction(nowMillis))
@@ -149,13 +155,27 @@ func commitJSONMeta(cols []string, kinds []colType, dataFile string, size, rows 
 		if version == 0 {
 			_ = enc.Encode(map[string]any{"protocol": map[string]any{"minReaderVersion": 1, "minWriterVersion": 2}})
 		}
+		id, created, configuration := store.NewID(), nowMillis, map[string]string{}
+		if prior != nil {
+			if prior.ID != "" {
+				id = prior.ID
+			}
+			if prior.CreatedTime != nil {
+				created = *prior.CreatedTime
+			}
+			for k, v := range prior.Configuration {
+				if !strings.HasPrefix(k, "delta.columnMapping.") {
+					configuration[k] = v
+				}
+			}
+		}
 		_ = enc.Encode(map[string]any{"metaData": map[string]any{
-			"id":               store.NewID(),
+			"id":               id,
 			"format":           map[string]any{"provider": "parquet", "options": map[string]any{}},
 			"schemaString":     string(schemaJSON),
 			"partitionColumns": []string{},
-			"configuration":    map[string]any{},
-			"createdTime":      nowMillis,
+			"configuration":    configuration,
+			"createdTime":      created,
 		}})
 	}
 	for _, r := range removes {

@@ -106,10 +106,16 @@ func commitVersion(st *store.Store, wsID, itemID, name string, tbl *Table, kinds
 		return err
 	}
 	var removes []string
+	var prior *deltaMetaData
 	if version > 0 {
 		if removes, _, err = activeFiles(st, itemID, root); err != nil {
 			return err
 		}
+		state, err := latestMetaData(st, itemID, root)
+		if err != nil {
+			return err
+		}
+		prior = state.meta
 	}
 	dataFile := fmt.Sprintf("part-%d.parquet", version)
 	if err := st.CreateOneLakePath(&store.OneLakePath{
@@ -120,7 +126,7 @@ func commitVersion(st *store.Store, wsID, itemID, name string, tbl *Table, kinds
 	return st.CreateOneLakePath(&store.OneLakePath{
 		WorkspaceID: wsID, ItemID: itemID,
 		RelPath: path.Join(root, "_delta_log", commitFileName(version)),
-		Content: commitJSONMeta(tbl.Columns, kinds, dataFile, len(pq), len(tbl.Rows), removes, version, st.Now()*1000, true),
+		Content: commitJSONMeta(tbl.Columns, kinds, dataFile, len(pq), len(tbl.Rows), removes, version, st.Now()*1000, true, prior),
 	}, false)
 }
 
