@@ -29,6 +29,7 @@ func newLoadRig(t *testing.T) loadRig {
 	rig.put(t, "Files/in/_SUCCESS", "done")
 	rig.put(t, "Files/in/deep/c.csv", "id,name\n3,cat\n")
 	rig.put(t, "Files/semi.txt", "id;name\n4;dee\n")
+	rig.put(t, "Files/wide.dat", "id||name\n5||\"e||ve\"\n")
 	if err := st.CreateOneLakePath(&store.OneLakePath{WorkspaceID: ws.ID, ItemID: rig.lake.ID, RelPath: "Files/in", IsDir: true, Content: []byte{}}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +86,8 @@ func TestLoadTable(t *testing.T) {
 		{"folder, recursive", `{"relativePath":"Files/in","pathType":"Folder","recursive":true}`, 3},
 		{"extension and delimiter", `{"relativePath":"Files","pathType":"Folder","fileExtension":"txt",
 			"formatOptions":{"format":"Csv","header":true,"delimiter":";"}}`, 1},
+		{"delimiter of two characters", `{"relativePath":"Files/wide.dat","pathType":"File",
+			"formatOptions":{"format":"Csv","header":true,"delimiter":"||"}}`, 1},
 		{"no header", `{"relativePath":"Files/in/a.csv","pathType":"File","formatOptions":{"format":"Csv","header":false,"delimiter":""}}`, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -158,7 +161,8 @@ func TestLoadTableRejectsTheRequest(t *testing.T) {
 		{"mode", "t", `{` + file + `,"mode":"Merge"}`, "mode must be"},
 		{"extension", "t", `{` + file + `,"fileExtension":".csv"}`, "fileExtension"},
 		{"format", "t", `{` + file + `,"formatOptions":{"format":"Json"}}`, "formatOptions.format"},
-		{"long delimiter", "t", `{` + file + `,"formatOptions":{"format":"Csv","delimiter":"||"}}`, "more than one character"},
+		{"quote in a long delimiter", "t", `{` + file + `,"formatOptions":{"format":"Csv","delimiter":"|\""}}`, "cannot be a delimiter"},
+		{"replacement character", "t", `{` + file + `,"formatOptions":{"format":"Csv","delimiter":"\uFFFD"}}`, "cannot be a delimiter"},
 		{"banned delimiter", "t", `{` + file + `,"formatOptions":{"format":"Csv","delimiter":"("}}`, "cannot be a delimiter"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
