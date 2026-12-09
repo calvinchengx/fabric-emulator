@@ -63,7 +63,7 @@ func (req loadTableRequest) plan() (loadPlan, error) {
 		relativePath: req.RelativePath,
 		recursive:    req.Recursive,
 		mode:         warehouse.WriteOverwrite,
-		opts:         warehouse.LoadOptions{Format: warehouse.LoadCSV, Header: true, Delimiter: ','},
+		opts:         warehouse.LoadOptions{Format: warehouse.LoadCSV, Header: true, Delimiter: ","},
 	}
 	if !loadRelativePath.MatchString(req.RelativePath) {
 		return p, errors.New("relativePath is required and must name a file or folder under Files")
@@ -92,12 +92,9 @@ func (req loadTableRequest) plan() (loadPlan, error) {
 				p.opts.Header = *f.Header
 			}
 			if f.Delimiter != nil && *f.Delimiter != "" {
-				d, size := utf8.DecodeRuneInString(*f.Delimiter)
-				if size != len(*f.Delimiter) {
-					return p, errors.New("a delimiter of more than one character is not implemented")
-				}
-				if d == utf8.RuneError || strings.ContainsRune("()[]{}'\"\r\n", d) {
-					return p, fmt.Errorf("%q cannot be a delimiter", *f.Delimiter)
+				d := *f.Delimiter
+				if !utf8.ValidString(d) || strings.ContainsAny(d, "()[]{}'\"\r\n\uFFFD") {
+					return p, fmt.Errorf("%q cannot be a delimiter", d)
 				}
 				p.opts.Delimiter = d
 			}

@@ -2,8 +2,10 @@ package warehouse
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"math"
+	"math/rand/v2"
 	"path"
 	"reflect"
 	"strings"
@@ -33,7 +35,7 @@ func loadFixture(t *testing.T) (*store.Store, string, string) {
 	return st, ws.ID, it.ID
 }
 
-var csvOpts = LoadOptions{Format: LoadCSV, Header: true, Delimiter: ','}
+var csvOpts = LoadOptions{Format: LoadCSV, Header: true, Delimiter: ","}
 
 func load(st *store.Store, ws, it, name, mode string, opts LoadOptions, contents ...string) error {
 	var files []LoadFile
@@ -79,13 +81,89 @@ func TestLoadCSVWritesStringsAndNulls(t *testing.T) {
 
 func TestLoadCSVWithoutHeaderAndWithADelimiter(t *testing.T) {
 	st, ws, it := loadFixture(t)
-	opts := LoadOptions{Format: LoadCSV, Delimiter: '|'}
+	opts := LoadOptions{Format: LoadCSV, Delimiter: "|"}
 	if err := load(st, ws, it, "t", WriteOverwrite, opts, "a|b\nc|d\n"); err != nil {
 		t.Fatal(err)
 	}
 	got := readBack(t, st, it, "t")
 	if !reflect.DeepEqual(got.Columns, []string{"_c0", "_c1"}) || len(got.Rows) != 2 {
 		t.Fatalf("got %v %v", got.Columns, got.Rows)
+	}
+}
+
+func TestLoadCSVWithAMultiCharacterDelimiter(t *testing.T) {
+	st, ws, it := loadFixture(t)
+	opts := LoadOptions{Format: LoadCSV, Header: true, Delimiter: "||"}
+	// Inside quotes the delimiter is data, and "" is a quote; an empty field is NULL.
+	if err := load(st, ws, it, "t", WriteOverwrite, opts, "a||b||c\r\n\"x||y\"||\"q\"\"z\"||\n1||||3\n"); err != nil {
+		t.Fatal(err)
+	}
+	got := readBack(t, st, it, "t")
+	want := [][]any{{"x||y", `q"z`, nil}, {"1", nil, "3"}}
+	if !reflect.DeepEqual(got.Columns, []string{"a", "b", "c"}) || !reflect.DeepEqual(got.Rows, want) {
+		t.Fatalf("got %v %v, want %v", got.Columns, got.Rows, want)
+	}
+	// encoding/csv still decides what is malformed, and says on which line.
+	for body, want := range map[string]string{
+		"a||b\n1||x\"y\n": `bare " in non-quoted-field`,
+		"a||b\n1||2||3\n": "wrong number of fields",
+		"a||b\n\"1||2\n":  `extraneous or missing " in quoted-field`,
+	} {
+		err := load(st, ws, it, "t", WriteOverwrite, opts, body)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "line 2") {
+			t.Errorf("%q: err = %v, want %q on line 2", body, err, want)
+		}
+	}
+}
+
+// TestMultiCharacterDelimiterAgreesWithEncodingCSV is the witness for the
+// rewrite: random text over an alphabet of quotes, line breaks and the delimiter
+// "<>" must parse, or fail, exactly as encoding/csv parses the same text with
+// ";" in its place. Only a "<>" inside quotes may differ, and it maps back.
+func TestMultiCharacterDelimiterAgreesWithEncodingCSV(t *testing.T) {
+	tokens := []string{"a", "b", " ", `"`, `""`, "\n", "\r\n", "\r", "<>", "é"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	parse := func(text []byte, comma rune) ([][]string, error) {
+		cr := csv.NewReader(bytes.NewReader(text))
+		cr.Comma = comma
+		return cr.ReadAll()
+	}
+	agreedOK := 0
+	for range 20000 {
+		var b strings.Builder
+		for range rng.IntN(24) {
+			b.WriteString(tokens[rng.IntN(len(tokens))])
+		}
+		text := b.String()
+		rewritten, sentinel := singleRuneDelimiter([]byte(text), "<>")
+		got, gotErr := parse(rewritten, sentinel)
+		want, wantErr := parse([]byte(strings.ReplaceAll(text, "<>", ";")), ';')
+		if (gotErr == nil) != (wantErr == nil) {
+			t.Fatalf("%q: err = %v, encoding/csv says %v", text, gotErr, wantErr)
+		}
+		if gotErr != nil {
+			continue
+		}
+		for _, rec := range got {
+			for i := range rec {
+				rec[i] = strings.ReplaceAll(rec[i], "<>", ";")
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: got %q, encoding/csv says %q", text, got, want)
+		}
+		agreedOK++
+	}
+	// Not vacuous: a good share of the cases are valid CSV with records in them.
+	if agreedOK < 2000 {
+		t.Fatalf("only %d of the cases parsed; the alphabet is not exercising the parser", agreedOK)
+	}
+}
+
+func TestSingleRuneDelimiterAvoidsRunesInTheFile(t *testing.T) {
+	out, r := singleRuneDelimiter([]byte("\uE000\uE001<>x"), "<>")
+	if r != 0xE002 || string(out) != "\uE000\uE001\uE002x" {
+		t.Fatalf("= %q %U", out, r)
 	}
 }
 
