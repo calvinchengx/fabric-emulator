@@ -16,6 +16,7 @@ import (
 	"github.com/calvinchengx/fabric-emulator/internal/akv"
 	"github.com/calvinchengx/fabric-emulator/internal/auth"
 	"github.com/calvinchengx/fabric-emulator/internal/entra"
+	"github.com/calvinchengx/fabric-emulator/internal/onelake"
 	"github.com/calvinchengx/fabric-emulator/internal/store"
 	"github.com/calvinchengx/fabric-emulator/internal/warehouse"
 	"time"
@@ -51,6 +52,10 @@ type API struct {
 	// tables and shortcuts (docs/61). Nil is a valid, always-set-before-use zero
 	// value: it just means those tables are not among the ones reflected.
 	ExternalDelta warehouse.ExternalDelta
+	// LoadSource reads the files a Lakehouse Load Table names, following
+	// shortcuts as a data-plane read does. New gives it one over the same store;
+	// the server replaces that with the service answering the data plane.
+	LoadSource *onelake.Service
 	// Airflow runs ApacheAirflowJob DAGs on an attached upstream Airflow
 	// instance. Nil preserves an honest AirflowNotConfigured failure.
 	Airflow AirflowRuntime
@@ -205,7 +210,8 @@ type API struct {
 // negative disables paging. Set it small to force clients through the
 // continuation-token loop (see internal/api/pagination.go).
 func New(st *store.Store, v *auth.Validator, retryAfter int, lroDelay int64) *API {
-	return &API{Store: st, Auth: v, RetryAfterSeconds: retryAfter, LRODelaySeconds: lroDelay, lroDelay: -1}
+	return &API{Store: st, Auth: v, RetryAfterSeconds: retryAfter, LRODelaySeconds: lroDelay, lroDelay: -1,
+		LoadSource: onelake.New(st, nil)}
 }
 
 // SetTenantAdmins declares which principals are Fabric administrators. Empty

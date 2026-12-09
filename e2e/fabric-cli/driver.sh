@@ -600,6 +600,21 @@ assert got == want, got
 print("    pyarrow reads back the instants it wrote:", got)
 PY
 
+echo "==> Load Table reads Files/ through a shortcut fab made"
+# The file lives in another lakehouse; `fab ln` makes the shortcut and `fab table
+# load` is pointed at it, once as a file and once as the folder.
+SRC="$WS/source.Lakehouse"
+fab mkdir "$SRC" || fail "mkdir source lakehouse"
+fab mkdir "$SRC/Files/shared" || fail "mkdir source folder"
+fab cp /tmp/load/good/people.csv "$SRC/Files/shared/people.csv" -f || fail "upload to the source"
+fab ln "$LT/Files/shared.Shortcut" --type oneLake --target "$SRC/Files/shared" -f || fail "fab ln"
+fab table load "$LT/Tables/via_file" --file "$LT/Files/shared.Shortcut/people.csv" || fail "load a file through the shortcut"
+fab table load "$LT/Tables/via_folder" --file "$LT/Files/shared.Shortcut" || fail "load a folder through the shortcut"
+for t in via_file via_folder; do
+  SCHEMA=$(fab table schema "$LT/Tables/$t") || fail "table schema of $t"
+  echo "$SCHEMA" | grep -q "full_name" || fail "$t was not loaded from the shortcut's file"
+done
+
 echo "==> rm an item, then the workspace"
 fab rm "$WS/nb.Notebook" -f || fail "rm item"
 fab exists "$WS/nb.Notebook" | grep -qi false || fail "item still exists after rm"

@@ -249,20 +249,38 @@ func (s *Service) resolveRead(itemID, rel, principalID string) (*store.OneLakePa
 	if sc.IsExternalTarget() {
 		return s.resolveExternal(sc, remainder)
 	}
-	role, err := s.Store.RoleOf(sc.TargetWorkspace, principalID)
-	if err != nil {
-		return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
-	}
-	if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
-		return nil, &dfsError{"AuthorizationFailure", http.StatusForbidden,
-			"Reading through the shortcut requires ReadAll on the target workspace."}
+	if derr := s.authorizeShortcut(sc, principalID); derr != nil {
+		return nil, derr
 	}
 	target := joinPath(sc.TargetPath, remainder)
 	p, err := s.Store.GetOneLakePath(sc.TargetItem, target)
-	if err != nil {
-		return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The shortcut target path does not exist (dangling shortcut)."}
+	if err == nil {
+		return p, nil
 	}
-	return p, nil
+	// A folder with no row of its own exists in the target as it would at home.
+	under, err := s.Store.HasOneLakeDescendants(sc.TargetItem, target)
+	if err != nil {
+		return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
+	}
+	if under {
+		now := s.Store.Now()
+		return &store.OneLakePath{ItemID: sc.TargetItem, RelPath: target, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
+	}
+	return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The shortcut target path does not exist (dangling shortcut)."}
+}
+
+// authorizeShortcut is the check every read through a OneLake shortcut makes
+// against the target workspace.
+func (s *Service) authorizeShortcut(sc *store.Shortcut, principalID string) *dfsError {
+	role, err := s.Store.RoleOf(sc.TargetWorkspace, principalID)
+	if err != nil {
+		return &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
+	}
+	if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
+		return &dfsError{"AuthorizationFailure", http.StatusForbidden,
+			"Reading through the shortcut requires ReadAll on the target workspace."}
+	}
+	return nil
 }
 
 // externalRequest builds an authenticated upstream request for a shortcut
