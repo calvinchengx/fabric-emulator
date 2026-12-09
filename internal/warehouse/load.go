@@ -52,7 +52,7 @@ type LoadFile struct {
 type LoadOptions struct {
 	Format    string // LoadCSV or LoadParquet
 	Header    bool   // CSV: the first record names the columns
-	Delimiter rune   // CSV
+	Delimiter string // CSV: one character or more
 }
 
 // loaded is a table with the Delta type of each column.
@@ -247,8 +247,14 @@ func readLoadCSV(content []byte, opts LoadOptions) (loaded, error) {
 	if !utf8.Valid(content) {
 		return loaded{}, errors.New("the file is not UTF-8")
 	}
+	comma, n := utf8.DecodeRuneInString(opts.Delimiter)
+	if n != len(opts.Delimiter) {
+		// A longer delimiter becomes one rune the file does not contain, so
+		// encoding/csv still owns quoting, line endings and every error.
+		content, comma = singleRuneDelimiter(content, opts.Delimiter)
+	}
 	cr := csv.NewReader(bytes.NewReader(content))
-	cr.Comma = opts.Delimiter
+	cr.Comma = comma
 	var recs [][]string
 	for {
 		rec, err := cr.Read()
@@ -281,6 +287,48 @@ func readLoadCSV(content []byte, opts LoadOptions) (loaded, error) {
 		tbl.Rows = append(tbl.Rows, row)
 	}
 	return loaded{tbl: tbl, kinds: make([]colType, len(tbl.Columns))}, nil // the zero colType is string
+}
+
+// singleRuneDelimiter rewrites every delim that separates fields as a private-use
+// rune content does not hold, and returns that rune. A delim inside a quoted field
+// is data and stays. A quote opens a quoted field only where a field starts, and
+// "" inside one is an escaped quote, as in encoding/csv; a quote anywhere else is
+// left for encoding/csv to refuse. Line breaks are not touched, so the line
+// numbers its errors give still point into the file.
+func singleRuneDelimiter(content []byte, delim string) ([]byte, rune) {
+	sentinel := rune(0xE000)
+	for bytes.ContainsRune(content, sentinel) {
+		sentinel++
+	}
+	d := []byte(delim)
+	out := make([]byte, 0, len(content))
+	inQuote, fieldStart := false, true
+	for i := 0; i < len(content); {
+		c := content[i]
+		switch {
+		case inQuote:
+			if c == '"' && i+1 < len(content) && content[i+1] == '"' {
+				out = append(out, '"', '"')
+				i += 2
+				continue
+			}
+			inQuote = c != '"'
+			out = append(out, c)
+		case c == '"' && fieldStart:
+			inQuote, fieldStart = true, false
+			out = append(out, c)
+		case bytes.HasPrefix(content[i:], d):
+			out = utf8.AppendRune(out, sentinel)
+			fieldStart = true
+			i += len(d)
+			continue
+		default:
+			fieldStart = c == '\n'
+			out = append(out, c)
+		}
+		i++
+	}
+	return out, sentinel
 }
 
 // readLoadParquet reads a Parquet file, taking each column's type from the file
