@@ -128,6 +128,7 @@ func New(cfg *config.Config, jwksClient *http.Client) (*Server, error) {
 	olv.Audiences = onelake.StorageAudience
 	ol := onelake.New(st, olv)
 	a.ExternalDelta = ol
+	a.LoadSource = ol
 
 	// The Purview Data Map is Apache Atlas v2 on its own audience — the spec's
 	// routes are literally /atlas/v2/… — so it validates a purview.azure.net

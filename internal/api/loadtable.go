@@ -137,7 +137,7 @@ func (a *API) loadTable(w http.ResponseWriter, r *http.Request, p *auth.Principa
 	op := &store.Operation{Kind: "LoadTable", FailWith: failWith, CompleteAt: a.Store.Now() + delay}
 	// An injected failure loads nothing: a failed operation leaves no table.
 	if failWith == "" {
-		err := a.runLoad(lh, name, plan)
+		err := a.runLoad(lh, name, plan, p.ID)
 		var refused *warehouse.DataError
 		switch {
 		case errors.As(err, &refused):
@@ -150,10 +150,10 @@ func (a *API) loadTable(w http.ResponseWriter, r *http.Request, p *auth.Principa
 	a.acceptOperation(w, r, op)
 }
 
-func (a *API) runLoad(lh *store.Item, name string, plan loadPlan) error {
+func (a *API) runLoad(lh *store.Item, name string, plan loadPlan, principalID string) error {
 	a.loadMu.Lock()
 	defer a.loadMu.Unlock()
-	files, err := a.loadSources(lh.ID, plan)
+	files, err := a.loadSources(lh.ID, plan, principalID)
 	if err != nil {
 		return err
 	}
@@ -161,37 +161,24 @@ func (a *API) runLoad(lh *store.Item, name string, plan loadPlan) error {
 }
 
 // loadSources reads the file, or the folder's files of the wanted extension, in
-// path order. Shortcuts under Files are not followed.
-func (a *API) loadSources(itemID string, plan loadPlan) ([]warehouse.LoadFile, error) {
-	refuse := func(format string, args ...any) ([]warehouse.LoadFile, error) {
-		return nil, &warehouse.DataError{Reason: fmt.Sprintf(format, args...)}
+// path order, following shortcuts under Files.
+func (a *API) loadSources(itemID string, plan loadPlan, principalID string) ([]warehouse.LoadFile, error) {
+	wanted := func(name string) bool {
+		return strings.EqualFold(strings.TrimPrefix(path.Ext(name), "."), plan.extension)
 	}
-	if !plan.folder {
-		f, err := a.Store.GetOneLakePath(itemID, plan.relativePath)
-		if errors.Is(err, store.ErrNotFound) {
-			return refuse("there is no file at %s", plan.relativePath)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if f.IsDir {
-			return refuse("%s is a folder, and pathType is File", plan.relativePath)
-		}
-		return []warehouse.LoadFile{{Path: f.RelPath, Content: f.Content}}, nil
-	}
-	entries, err := a.Store.ListOneLakePaths(itemID, plan.relativePath, plan.recursive)
+	entries, refusal, err := a.LoadSource.LoadFiles(itemID, plan.relativePath, plan.folder, plan.recursive, principalID, wanted)
 	if err != nil {
 		return nil, err
 	}
-	var files []warehouse.LoadFile
-	for _, e := range entries {
-		if e.IsDir || !strings.EqualFold(strings.TrimPrefix(path.Ext(e.RelPath), "."), plan.extension) {
-			continue
-		}
-		files = append(files, warehouse.LoadFile{Path: e.RelPath, Content: e.Content})
+	if refusal == "" && len(entries) == 0 {
+		refusal = fmt.Sprintf("there is no .%s file in %s", plan.extension, plan.relativePath)
 	}
-	if len(files) == 0 {
-		return refuse("there is no .%s file in %s", plan.extension, plan.relativePath)
+	if refusal != "" {
+		return nil, &warehouse.DataError{Reason: refusal}
+	}
+	files := make([]warehouse.LoadFile, len(entries))
+	for i, e := range entries {
+		files[i] = warehouse.LoadFile{Path: e.RelPath, Content: e.Content}
 	}
 	return files, nil
 }

@@ -207,7 +207,7 @@ func TestLoadSourcesPassesStoreFailuresThrough(t *testing.T) {
 	rig := newLoadRig(t)
 	_ = rig.st.Close()
 	for _, folder := range []bool{false, true} {
-		_, err := rig.a.loadSources(rig.lake.ID, loadPlan{relativePath: "Files/in", folder: folder, extension: "csv"})
+		_, err := rig.a.loadSources(rig.lake.ID, loadPlan{relativePath: "Files/in", folder: folder, extension: "csv"}, admin.ID)
 		var refused *warehouse.DataError
 		if err == nil || errors.As(err, &refused) {
 			t.Fatalf("folder=%v: err = %v, want a store failure", folder, err)
