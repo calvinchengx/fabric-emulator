@@ -43,7 +43,7 @@ func TestObserveBatchOnlyReportsAcceptedWrites(t *testing.T) {
 	batch := func(q string) []byte { return batchMsg(q) }
 
 	// A write the engine accepted is reported, with the resolved database.
-	observeBatch(obs, "wh-guid", PktSQLBatch, batch("SELECT a INTO dbo.dst FROM dbo.src"), done(doneFinal, 0))
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batch("SELECT a INTO dbo.dst FROM dbo.src"), done(doneFinal, 0))
 	if len(got) != 1 || got[0] != "wh-guid|"+tsql.FlowSelectInto+"|dbo.dst" {
 		t.Fatalf("accepted write = %v", got)
 	}
@@ -51,12 +51,12 @@ func TestObserveBatchOnlyReportsAcceptedWrites(t *testing.T) {
 	got = nil
 	// A read moves nothing; a failed write moved nothing; an unreadable outcome
 	// is not success; no database means no item to attribute to.
-	observeBatch(obs, "wh-guid", PktSQLBatch, batch("SELECT * FROM dbo.src"), done(doneFinal, 0))
-	observeBatch(obs, "wh-guid", PktSQLBatch, batch("DROP TABLE dbo.t"),
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batch("SELECT * FROM dbo.src"), done(doneFinal, 0))
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batch("DROP TABLE dbo.t"),
 		concat(errorToken(3701, "Cannot drop"), done(doneError, 0)))
-	observeBatch(obs, "wh-guid", PktSQLBatch, batch("DROP TABLE dbo.t"), []byte{0x81, 0x00})
-	observeBatch(obs, "", PktSQLBatch, batch("DROP TABLE dbo.t"), done(doneFinal, 0))
-	observeBatch(nil, "wh-guid", PktSQLBatch, batch("DROP TABLE dbo.t"), done(doneFinal, 0))
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batch("DROP TABLE dbo.t"), []byte{0x81, 0x00})
+	(&sessionObserver{obs: obs, database: ""}).after(PktSQLBatch, batch("DROP TABLE dbo.t"), done(doneFinal, 0))
+	(&sessionObserver{obs: nil, database: "wh-guid"}).after(PktSQLBatch, batch("DROP TABLE dbo.t"), done(doneFinal, 0))
 	if got != nil {
 		t.Fatalf("reported something it should not have: %v", got)
 	}
@@ -123,7 +123,7 @@ func TestObserveBatchReadsEveryRPCTextParam(t *testing.T) {
 		}
 	}
 	// The statement is the THIRD parameter, behind @handle and @params.
-	observeBatch(obs, "wh-guid", PktRPC,
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktRPC,
 		spPrepexec("SELECT * INTO dbo.gold FROM dbo.silver"), done(doneFinal, 0))
 	if len(got) != 1 || got[0] != tsql.FlowSelectInto+"|dbo.gold" {
 		t.Fatalf("sp_prepexec write = %v; want the statement behind the declaration", got)
@@ -131,7 +131,7 @@ func TestObserveBatchReadsEveryRPCTextParam(t *testing.T) {
 
 	// sp_executesql carries the statement first; both shapes must work.
 	got = nil
-	observeBatch(obs, "wh-guid", PktRPC,
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktRPC,
 		rpcMsg(10, nvarcharParam("@stmt", "CREATE TABLE dbo.g AS SELECT * FROM dbo.s")),
 		done(doneFinal, 0))
 	if len(got) != 1 || got[0] != tsql.FlowCTAS+"|dbo.g" {
@@ -140,7 +140,7 @@ func TestObserveBatchReadsEveryRPCTextParam(t *testing.T) {
 
 	// A parameter declaration alone is not a statement and moves nothing.
 	got = nil
-	observeBatch(obs, "wh-guid", PktRPC,
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktRPC,
 		rpcMsg(10, nvarcharParam("@stmt", "SELECT * FROM dbo.s"),
 			nvarcharParam("@params", "@P1 int")), done(doneFinal, 0))
 	if got != nil {
@@ -163,7 +163,9 @@ func TestObserveDbtsRealStatementShape(t *testing.T) {
 			got = append(got, f.Kind+"|"+strings.Join(f.Target, "."))
 		}
 	}
-	run := func(sql string) { observeBatch(obs, db, PktSQLBatch, batchMsg(sql), done(doneFinal, 0)) }
+	run := func(sql string) {
+		(&sessionObserver{obs: obs, database: db}).after(PktSQLBatch, batchMsg(sql), done(doneFinal, 0))
+	}
 
 	// The CTAS, exactly as dbt sends it.
 	run(`/* {"app": "dbt", "dbt_version": "1.12.0", "node_id": "model.contoso_gold.dim_customer"} */
@@ -235,13 +237,13 @@ func TestObserveBatchReportsInPlaceWrites(t *testing.T) {
 		"/* meta */\nUSE [wh];\nUPDATE dbo.t SET a = 1",
 	} {
 		got = nil
-		observeBatch(obs, "wh-guid", PktSQLBatch, batchMsg(q), done(doneFinal, 0))
+		(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batchMsg(q), done(doneFinal, 0))
 		if len(got) != 1 || got[0] != tsql.FlowModify+"|dbo.t" {
 			t.Errorf("%q observed as %v", q, got)
 		}
 	}
 	got = nil
-	observeBatch(obs, "wh-guid", PktSQLBatch, batchMsg("UPDATE dbo.t SET a = 1"),
+	(&sessionObserver{obs: obs, database: "wh-guid"}).after(PktSQLBatch, batchMsg("UPDATE dbo.t SET a = 1"),
 		concat(errorToken(547, "constraint"), done(doneError, 0)))
 	if got != nil {
 		t.Errorf("a rejected UPDATE was observed: %v", got)

@@ -371,6 +371,11 @@ choice made here: `sp_rename` moves it with the table, `DROP TABLE` ends it. A
 dbt rebuild (build `x__dbt_temp`, swap it in) therefore starts the new table's
 history at the swap, and the table it replaced does not leak into it.
 
+A write inside a transaction is versioned when the transaction commits, once per
+table under the name it ended with, and not at all if it rolls back. Reading the
+table sooner would wait on the transaction's own locks while its `COMMIT` waited
+behind the read.
+
 It can never fail the statement. The observer runs after the client already has
 its result, so a snapshot that fails is logged with the table's name and leaves
 a gap in that table's history; the write stands.

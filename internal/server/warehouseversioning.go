@@ -20,6 +20,7 @@ package server
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/calvinchengx/fabric-emulator/internal/store"
@@ -38,19 +39,64 @@ func newWarehouseVersioner(st *store.Store, be warehouseBackend, retentionDays i
 }
 
 // observe is a tds.Observer.
+// The flows are a statement's, or a whole transaction's once it commits. Drops
+// and renames are applied in order; snapshots read the table as it now stands,
+// so they are taken last and under the name it ended with. dbt builds a temp
+// table and renames it into place in one transaction, and a snapshot of the
+// temp name would find nothing there.
 func (v *warehouseVersioner) observe(database string, flows []tsql.Flow) {
+	var written []tsql.Flow
 	for _, f := range flows {
 		switch f.Kind {
 		case tsql.FlowCreateView, tsql.FlowDropView:
 			// A view holds no rows.
 		case tsql.FlowRename:
 			v.rename(database, f)
+			written = v.follow(database, written, f, f.NewName)
 		case tsql.FlowDropTable:
 			v.drop(database, f)
+			written = v.follow(database, written, f, "")
 		default:
+			written = append(written, f)
+		}
+	}
+	done := map[string]bool{}
+	for _, f := range written {
+		itemID, schema, name, ok := v.warehouseTarget(database, f.Target)
+		if key := tableKey(itemID, schema, name); ok && !done[key] {
+			done[key] = true
 			v.snapshot(database, f)
 		}
 	}
+}
+
+// follow retargets the pending snapshots of the table f names: to newName, or
+// away altogether when it is empty.
+func (v *warehouseVersioner) follow(database string, written []tsql.Flow, f tsql.Flow, newName string) []tsql.Flow {
+	itemID, schema, name, ok := v.warehouseTarget(database, f.Target)
+	if !ok {
+		return written
+	}
+	kept := written[:0]
+	for _, w := range written {
+		wItem, wSchema, wName, ok := v.warehouseTarget(database, w.Target)
+		if ok && tableKey(wItem, wSchema, wName) == tableKey(itemID, schema, name) {
+			if newName == "" {
+				continue
+			}
+			w.Target = append(slices.Clone(w.Target[:len(w.Target)-1]), newName)
+		}
+		kept = append(kept, w)
+	}
+	return kept
+}
+
+// tableKey names a table however a statement spelled it.
+func tableKey(itemID, schema, name string) string {
+	if schema == "" {
+		schema = "dbo"
+	}
+	return strings.ToLower(itemID + "." + schema + "." + name)
 }
 
 // warehouseTarget resolves a SQL name to a Warehouse item, the schema and the
