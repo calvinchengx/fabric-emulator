@@ -34,7 +34,7 @@ import (
 // rather than silently under-read (listS3, listBlob).
 func (s *Service) ExternalDeltaCommits(sc *store.Shortcut) ([]string, error) {
 	prefix := joinPath(joinPath(sc.TargetPath, sc.TargetTable), "_delta_log") + "/"
-	names, err := s.listExternal(sc, prefix)
+	names, err := s.listExternal(sc, prefix, false)
 	if err != nil {
 		return nil, fmt.Errorf("listing %s's _delta_log: %w", sc.Name, err)
 	}
@@ -64,7 +64,10 @@ func (s *Service) ExternalReadFile(sc *store.Shortcut, remainder string) ([]byte
 // listExternal lists object/blob names whose key starts with prefix, under the
 // shortcut's target. Dispatches on target type because S3 and Azure Blob
 // storage each have their own listing call, with their own signing.
-func (s *Service) listExternal(sc *store.Shortcut, prefix string) ([]string, error) {
+//
+// recursive asks for every key under prefix. List Blobs, sent without a
+// delimiter, answers that way already, so only S3 needs telling.
+func (s *Service) listExternal(sc *store.Shortcut, prefix string, recursive bool) ([]string, error) {
 	conn, err := s.Store.GetConnection(sc.ConnectionID)
 	if err != nil {
 		return nil, fmt.Errorf("resolving the shortcut connection: %w", err)
@@ -79,7 +82,7 @@ func (s *Service) listExternal(sc *store.Shortcut, prefix string) ([]string, err
 		if creds.CredentialType != "Basic" {
 			return nil, fmt.Errorf("an Amazon S3 shortcut needs a Basic (access key) credential to list, not %q", creds.CredentialType)
 		}
-		return s.listS3(sc, prefix, creds.Username, creds.Password)
+		return s.listS3(sc, prefix, recursive, creds.Username, creds.Password)
 	default:
 		// ADLSGen2 and Dataverse: the Blob "List Blobs" API — the endpoint this
 		// repository's own coverage is against (docs/61: Azurite implements Blob,
@@ -89,15 +92,18 @@ func (s *Service) listExternal(sc *store.Shortcut, prefix string) ([]string, err
 }
 
 // listS3 lists an Amazon S3 bucket with ListObjectsV2, signed with SigV4 —
-// GET {TargetLocation}/?list-type=2&prefix=…&delimiter=/, the same host and
+// GET {TargetLocation}/?list-type=2&prefix=… (and delimiter=/ for one level), the same host and
 // signing externalRequest uses for a single object, the bucket root instead of
 // one key.
-func (s *Service) listS3(sc *store.Shortcut, prefix, accessKeyID, secretAccessKey string) ([]string, error) {
+func (s *Service) listS3(sc *store.Shortcut, prefix string, recursive bool, accessKeyID, secretAccessKey string) ([]string, error) {
 	target, err := url.Parse(sc.TargetLocation + "/")
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"list-type": {"2"}, "prefix": {prefix}, "delimiter": {"/"}}
+	q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
+	if !recursive {
+		q.Set("delimiter", "/")
+	}
 	target.RawQuery = q.Encode()
 	req, err := http.NewRequest(http.MethodGet, target.String(), nil)
 	if err != nil {

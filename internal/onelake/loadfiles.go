@@ -2,6 +2,7 @@ package onelake
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -110,26 +111,39 @@ func (s *Service) shortcutFiles(sc *store.Shortcut, remainder, rel string, recur
 	return files, "", nil
 }
 
-// externalFiles lists the immediate files of a folder in someone else's storage.
-// A recursive listing is refused: the S3 listing this makes is delimited, so
-// taking it for the whole tree would load part of the data and report success.
+// externalFiles lists the files of a folder in someone else's storage, down the
+// whole tree when recursive. A listing longer than one page is refused by
+// listExternal, so part of a folder is never taken for all of it.
 func (s *Service) externalFiles(sc *store.Shortcut, remainder, rel string, recursive bool, want func(string) bool) ([]*store.OneLakePath, string, error) {
-	if recursive {
-		return nil, rel + " reaches an external shortcut, and a recursive load of one is not implemented", nil
-	}
 	prefix := joinPath(joinPath(sc.TargetPath, sc.TargetTable), remainder)
 	if prefix != "" {
 		prefix += "/"
 	}
-	names, err := s.listExternal(sc, prefix)
+	names, err := s.listExternal(sc, prefix, recursive)
 	if err != nil {
 		return nil, fmt.Sprintf("%s: %v", rel, err), nil
+	}
+	// A storage account with a hierarchical namespace lists a folder as a blob
+	// of its own, and Spark names its output folders like files ("out.csv/").
+	folders := map[string]bool{}
+	for _, n := range names {
+		for i := strings.LastIndexByte(n, '/'); i > 0; i = strings.LastIndexByte(n[:i], '/') {
+			folders[n[:i]] = true
+		}
 	}
 	var files []*store.OneLakePath
 	for _, n := range names {
 		base := strings.TrimPrefix(n, prefix)
-		if base == "" || strings.Contains(base, "/") || !want(base) {
+		if base == "" || strings.HasSuffix(base, "/") || folders[n] || !want(base) {
 			continue
+		}
+		if !recursive && strings.Contains(base, "/") {
+			continue // List Blobs is not delimited, so it answers with the tree
+		}
+		// A key is the target's to choose. One with dot segments would resolve
+		// outside the shortcut when put in a URL, under its credential.
+		if path.Clean("/"+base) != "/"+base {
+			return nil, fmt.Sprintf("%s: the target lists %q, which is not a plain path", rel, n), nil
 		}
 		p, derr := s.resolveExternal(sc, joinPath(remainder, base))
 		if derr != nil {
