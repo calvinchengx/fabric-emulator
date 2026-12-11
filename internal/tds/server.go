@@ -214,6 +214,7 @@ func (s *Server) handle(conn net.Conn) error {
 	if err := WriteMessage(conn, PktTabular, s.loginResponse(login.Database)); err != nil {
 		return err
 	}
+	observer := sessionObserver{obs: s.Observe, database: targetDB}
 	for {
 		typ, data, err := ReadMessage(conn)
 		if err != nil {
@@ -264,7 +265,7 @@ func (s *Server) handle(conn net.Conn) error {
 		}
 		// Same observation as the splice path, so both relays record the same
 		// lineage rather than only the one a given deployment happens to use.
-		observeBatch(s.Observe, targetDB, typ, fixed, resp)
+		observer.after(typ, fixed, resp)
 	}
 }
 

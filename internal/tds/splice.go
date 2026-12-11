@@ -19,8 +19,10 @@ import (
 // with an error and never forwarded, so the reflected mirror can't be mutated.
 // observe, when set, is told about each write the backend accepted, so the
 // warehouse half of a data flow is recorded (see observe.go). It is called
-// after the client already has its response, so watching cannot slow a query.
+// after the client already has its response, so watching cannot slow a query,
+// and only once the write is committed.
 func spliceSession(client, backend net.Conn, refuse func(string) string, strict bool, obs Observer, database string, timeTravel tsql.TimeTravelResolver) error {
+	observer := sessionObserver{obs: obs, database: database}
 	for {
 		typ, data, err := ReadMessage(client)
 		if err != nil {
@@ -55,6 +57,6 @@ func spliceSession(client, backend net.Conn, refuse func(string) string, strict 
 		if err := WriteMessage(client, rtyp, rdata); err != nil {
 			return err
 		}
-		observeBatch(obs, database, typ, fixed, rdata)
+		observer.after(typ, fixed, rdata)
 	}
 }

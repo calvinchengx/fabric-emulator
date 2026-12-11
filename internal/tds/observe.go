@@ -85,11 +85,76 @@ func accepted(data []byte) (ok bool, understood bool) {
 	return true, true
 }
 
-// observeBatch reports the movements of a statement the backend accepted.
-func observeBatch(obs Observer, database string, typ byte, payload, response []byte) {
-	if obs == nil || database == "" {
+// A write inside a transaction is not reported until the transaction commits,
+// and never if it rolls back. Beyond being untrue until then, reporting it
+// early deadlocks: the observer reads the written table on another connection,
+// which waits on the session's uncommitted locks, while the COMMIT that would
+// release them waits behind the observer on this goroutine. SQL Server sees
+// only one side of that wait and cannot break it.
+
+// sessionObserver holds one session's writes while its transaction is open.
+type sessionObserver struct {
+	obs      Observer
+	database string
+	inTx     bool
+	pending  []tsql.Flow
+}
+
+// after is called with each request the backend answered, and the answer.
+func (s *sessionObserver) after(typ byte, payload, response []byte) {
+	if s.obs == nil || s.database == "" {
 		return
 	}
+	flows := batchFlows(typ, payload, response)
+	switch lastTransactionChange(response) {
+	case envBeginTran:
+		s.inTx = true
+	case envCommitTran:
+		s.inTx = false
+	case envRollbackTran:
+		s.inTx, s.pending, flows = false, nil, nil
+	}
+	s.pending = append(s.pending, flows...)
+	if s.inTx || len(s.pending) == 0 {
+		return
+	}
+	flows, s.pending = s.pending, nil
+	s.obs(s.database, flows)
+}
+
+// ENVCHANGE types for a transaction's start and end (MS-TDS 2.2.7.9).
+const (
+	envBeginTran    byte = 8
+	envCommitTran   byte = 9
+	envRollbackTran byte = 10
+)
+
+// lastTransactionChange is the last transaction start or end a response
+// reports, or 0 for none. SQL Server sends these for the outermost transaction
+// only, whether it was driven by T-SQL or by a transaction manager request.
+//
+// It searches for the token's bytes instead of walking the stream, because a
+// response that carries rows cannot be walked and a missed COMMIT would hold a
+// session's writes for ever. The token is fixed: length 11, then the type, then
+// an 8-byte transaction id as the new value (begin) or the old one.
+func lastTransactionChange(data []byte) byte {
+	var last byte
+	for i := 0; i+14 <= len(data); i++ {
+		if data[i] != tokEnvChange || data[i+1] != 11 || data[i+2] != 0 {
+			continue
+		}
+		switch typ := data[i+3]; {
+		case typ == envBeginTran && data[i+4] == 8 && data[i+13] == 0,
+			(typ == envCommitTran || typ == envRollbackTran) && data[i+4] == 0 && data[i+5] == 8:
+			last = typ
+			i += 13
+		}
+	}
+	return last
+}
+
+// batchFlows is the movements of a statement the backend accepted.
+func batchFlows(typ byte, payload, response []byte) []tsql.Flow {
 	var moving []string
 	for _, sql := range statementTexts(typ, payload) {
 		if mightMove(sql) {
@@ -97,19 +162,16 @@ func observeBatch(obs Observer, database string, typ byte, payload, response []b
 		}
 	}
 	if len(moving) == 0 {
-		return
+		return nil
 	}
 	if ok, understood := accepted(response); !ok || !understood {
-		return
+		return nil
 	}
 	var flows []tsql.Flow
 	for _, sql := range moving {
 		flows = append(flows, tsql.DataFlows(sql)...)
 	}
-	if len(flows) == 0 {
-		return
-	}
-	obs(database, flows)
+	return flows
 }
 
 // mightMove is the cheap prefilter that keeps the tokenizer off the hot path:

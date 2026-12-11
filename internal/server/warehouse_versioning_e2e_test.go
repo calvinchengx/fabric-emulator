@@ -269,3 +269,39 @@ func TestWarehouseVersioningCanBeTurnedOff(t *testing.T) {
 		t.Errorf("the table itself: %v, %v", got, err)
 	}
 }
+
+// A write inside a transaction used to be snapshotted before the COMMIT had
+// been read: the snapshot waited on the session's own locks, and every other
+// session reading the catalog waited behind it. dbt builds every gold model
+// this way. The deadline is what makes that a failure here rather than a hang.
+func TestWarehouseVersioningWaitsForTheCommit(t *testing.T) {
+	v := startVersionedWarehouse(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	run := func(q string) {
+		t.Helper()
+		if _, err := v.conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	run("BEGIN TRANSACTION")
+	run("CREATE TABLE dbo.built__tmp (id INT)")
+	run("INSERT INTO dbo.built__tmp VALUES (1), (2)")
+	run("EXEC sp_rename 'dbo.built__tmp', 'built'")
+	run("COMMIT TRANSACTION")
+	run("SELECT 1") // the barrier: the COMMIT's observation is done
+	got, err := v.ids(t, "SELECT id FROM dbo.built OPTION (FOR TIMESTAMP AS OF '"+v.asOf()+"')")
+	if err != nil || fmt.Sprint(got) != "[1 2]" {
+		t.Fatalf("history of the committed table = %v, %v; want [1 2]", got, err)
+	}
+
+	v.advance(3600)
+	run("BEGIN TRANSACTION")
+	run("INSERT INTO dbo.built VALUES (3)")
+	run("ROLLBACK TRANSACTION")
+	run("SELECT 1")
+	got, err = v.ids(t, "SELECT id FROM dbo.built OPTION (FOR TIMESTAMP AS OF '"+v.asOf()+"')")
+	if err != nil || fmt.Sprint(got) != "[1 2]" {
+		t.Fatalf("history after a rollback = %v, %v; want [1 2]", got, err)
+	}
+}
