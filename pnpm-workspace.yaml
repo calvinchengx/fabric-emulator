@@ -8,23 +8,16 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
 
-# Security floors for transitive deps (Dependabot). Each of these arrives through
-# something else — Astro, Starlight, their remark/rehype chains — so there is no
-# manifest to bump; the override is the only lever.
+# Security floors for transitive deps live in `pnpm.overrides` in the root
+# package.json, and only there. An `overrides:` block here is IGNORED while that
+# one exists: three floors sat in this file and never reached pnpm-lock.yaml.
+# check_dependency_risk.py invariant 8 fails if one comes back.
 #
+#   css-what < 8.1.0   GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4,
+#                      GHSA-9j36-46c5-8qff. Arrives under svgo (via Starlight),
+#                      whose latest release still asks for ^7.
 #   postcss  < 8.5.18  parsing vulnerability
 #   js-yaml  < 4.3.1   CVE-2026-59870, quadratic CPU in `!!omap` resolution.
-#                      Bounded `<5` deliberately: a bare `>=4.3.1` resolves to
-#                      5.2.3 and hands Astro's remark chain a different major.
-#                      The fix is a patch, so stay in the major that shipped it.
-#   nanoid   < 3.3.17  GHSA-2v37-7h3g-55p8, a custom generator loops forever
-#                      when `size` is zero. Arrives under postcss, which is
-#                      itself transitive. Bounded `<4` for the js-yaml reason
-#                      and then some: nanoid is at 6.x and went ESM-only after
-#                      3.x, so a bare `>=3.3.17` would hand postcss a package it
-#                      cannot require(). The fix shipped as 3.3.17, in the major
-#                      that needs it.
-overrides:
-  postcss: ">=8.5.18"
-  js-yaml: ">=4.3.1 <5"
-  nanoid: ">=3.3.17 <4"
+#                      Bounded `<5`: the fix is a patch, so stay in that major.
+#   nanoid   < 3.3.17  GHSA-2v37-7h3g-55p8. Bounded `<4`: nanoid went ESM-only
+#                      after 3.x, which postcss cannot require().

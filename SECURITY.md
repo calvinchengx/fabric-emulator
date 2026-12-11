@@ -231,7 +231,7 @@ including two published to GHCR and pulled family-wide. Both were found through
 a stale alert naming a directory deleted months earlier.
 
 So `scripts/check_dependency_risk.py` runs offline in `make check` and in CI,
-and enforces seven things. The first three are about Dependabot still matching
+and enforces eight things. The first three are about Dependabot still matching
 the tree: every tracked manifest is covered by some entry (with deliberate
 exclusions written out as data with their reason, never as silence), every
 watched directory still exists and still holds a manifest, and every `ignore:`
@@ -292,6 +292,10 @@ come true until the advisory scan above started looking. mlflow 3.16.1 has
 since raised its ceiling to `<51`, so the hold's stated `LIFT THIS` condition
 was already met and the advisory was fixable after all. A hold with an exit
 condition is only worth writing if something re-reads it.
+
+The eighth is about the override floors themselves: while the root
+`package.json` declares `pnpm.overrides`, an `overrides:` block in
+`pnpm-workspace.yaml` fails the check, because pnpm drops it without a word.
 
 ## Supported versions
 
