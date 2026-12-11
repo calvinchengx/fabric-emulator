@@ -61,6 +61,10 @@ func (s *Service) ExternalReadFile(sc *store.Shortcut, remainder string) ([]byte
 	return p.Content, nil
 }
 
+// maxListPages bounds how many listing pages one external listing follows, so
+// a target that never stops answering "more" cannot hold a load open forever.
+const maxListPages = 1000
+
 // listExternal lists object/blob names whose key starts with prefix, under the
 // shortcut's target. Dispatches on target type because S3 and Azure Blob
 // storage each have their own listing call, with their own signing.
@@ -100,36 +104,51 @@ func (s *Service) listS3(sc *store.Shortcut, prefix string, recursive bool, acce
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
-	if !recursive {
-		q.Set("delimiter", "/")
+	var names []string
+	token, seen := "", map[string]bool{}
+	for page := 0; page < maxListPages; page++ {
+		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
+		if !recursive {
+			q.Set("delimiter", "/")
+		}
+		if token != "" {
+			q.Set("continuation-token", token)
+		}
+		pageURL := *target
+		pageURL.RawQuery = q.Encode()
+		req, err := http.NewRequest(http.MethodGet, pageURL.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		awssig.Sign(req, awssig.Credentials{AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey},
+			s.S3Region(), "s3", awssig.EmptyPayloadHash, time.Unix(s.Store.Now(), 0).UTC())
+		body, err := s.doList(req)
+		if err != nil {
+			return nil, err
+		}
+		var parsed struct {
+			Contents              []struct{ Key string } `xml:"Contents"`
+			IsTruncated           bool                   `xml:"IsTruncated"`
+			NextContinuationToken string                 `xml:"NextContinuationToken"`
+		}
+		if err := xml.Unmarshal(body, &parsed); err != nil {
+			return nil, fmt.Errorf("parsing the S3 ListObjectsV2 response: %w", err)
+		}
+		for _, c := range parsed.Contents {
+			names = append(names, c.Key)
+		}
+		if !parsed.IsTruncated {
+			return names, nil
+		}
+		// A truncated page with no token, or one already followed, can never
+		// end: refuse rather than loop or load a partial listing.
+		if parsed.NextContinuationToken == "" || seen[parsed.NextContinuationToken] {
+			return nil, fmt.Errorf("the listing under %q is truncated but gives no new continuation token; refusing to read a partial listing", prefix)
+		}
+		seen[parsed.NextContinuationToken] = true
+		token = parsed.NextContinuationToken
 	}
-	target.RawQuery = q.Encode()
-	req, err := http.NewRequest(http.MethodGet, target.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	awssig.Sign(req, awssig.Credentials{AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey},
-		s.S3Region(), "s3", awssig.EmptyPayloadHash, time.Unix(s.Store.Now(), 0).UTC())
-	body, err := s.doList(req)
-	if err != nil {
-		return nil, err
-	}
-	var parsed struct {
-		Contents    []struct{ Key string } `xml:"Contents"`
-		IsTruncated bool                   `xml:"IsTruncated"`
-	}
-	if err := xml.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parsing the S3 ListObjectsV2 response: %w", err)
-	}
-	if parsed.IsTruncated {
-		return nil, fmt.Errorf("more than one page of objects under %q; pagination is not supported", prefix)
-	}
-	names := make([]string, len(parsed.Contents))
-	for i, c := range parsed.Contents {
-		names[i] = c.Key
-	}
-	return names, nil
+	return nil, fmt.Errorf("more than %d pages of objects under %q; refusing to read a partial listing", maxListPages, prefix)
 }
 
 // listBlob lists an Azure Blob container with the List Blobs API —
@@ -158,31 +177,47 @@ func (s *Service) listBlob(sc *store.Shortcut, prefix string, creds struct{ Cred
 	default:
 		return nil, fmt.Errorf("credential type %q cannot list a Blob container", creds.CredentialType)
 	}
-	target.RawQuery = q.Encode()
-	body, err := s.doList(&http.Request{Method: http.MethodGet, URL: target})
-	if err != nil {
-		return nil, err
+	var names []string
+	marker, seen := "", map[string]bool{}
+	for page := 0; page < maxListPages; page++ {
+		pq := url.Values{}
+		for k, vs := range q {
+			pq[k] = vs
+		}
+		if marker != "" {
+			pq.Set("marker", marker)
+		}
+		pageURL := *target
+		pageURL.RawQuery = pq.Encode()
+		body, err := s.doList(&http.Request{Method: http.MethodGet, URL: &pageURL})
+		if err != nil {
+			return nil, err
+		}
+		// NextMarker is a sibling of Blobs in the real response
+		// (<EnumerationResults><Blobs>…</Blobs><NextMarker>…</NextMarker></EnumerationResults>),
+		// not nested inside it.
+		var parsed struct {
+			Blobs struct {
+				Blob []struct{ Name string } `xml:"Blob"`
+			} `xml:"Blobs"`
+			NextMarker string `xml:"NextMarker"`
+		}
+		if err := xml.Unmarshal(body, &parsed); err != nil {
+			return nil, fmt.Errorf("parsing the Blob List Blobs response: %w", err)
+		}
+		for _, b := range parsed.Blobs.Blob {
+			names = append(names, b.Name)
+		}
+		if parsed.NextMarker == "" {
+			return names, nil
+		}
+		if seen[parsed.NextMarker] {
+			return nil, fmt.Errorf("the listing under %q repeats a marker; refusing to read a partial listing", prefix)
+		}
+		seen[parsed.NextMarker] = true
+		marker = parsed.NextMarker
 	}
-	// NextMarker is a sibling of Blobs in the real response
-	// (<EnumerationResults><Blobs>…</Blobs><NextMarker>…</NextMarker></EnumerationResults>),
-	// not nested inside it.
-	var parsed struct {
-		Blobs struct {
-			Blob []struct{ Name string } `xml:"Blob"`
-		} `xml:"Blobs"`
-		NextMarker string `xml:"NextMarker"`
-	}
-	if err := xml.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parsing the Blob List Blobs response: %w", err)
-	}
-	if parsed.NextMarker != "" {
-		return nil, fmt.Errorf("more than one page of blobs under %q; pagination is not supported", prefix)
-	}
-	names := make([]string, len(parsed.Blobs.Blob))
-	for i, b := range parsed.Blobs.Blob {
-		names[i] = b.Name
-	}
-	return names, nil
+	return nil, fmt.Errorf("more than %d pages of blobs under %q; refusing to read a partial listing", maxListPages, prefix)
 }
 
 // doList issues a listing GET and returns its body, refusing anything but 200 —
