@@ -779,3 +779,22 @@ def test_the_real_manifests_are_parsed_at_all():
                 if c.declares(r["comments"], c.DIVERGENCE_MARKER)]
     assert ("examples/medallion-advanced-pyspark/pyproject.toml",
             "great-expectations") in recorded, recorded
+
+
+# --- INVARIANT 8: pnpm overrides are declared in one place -------------------
+
+@pytest.mark.parametrize(("workspace", "package", "code"), [
+    ("overrides:\n  a: '1'\n", '{"pnpm": {"overrides": {"b": "1"}}}', 1),
+    ("overrides:\n  a: '1'\n", "{}", 0),
+    ("overrides:\n  a: '1'\n", "", 0),
+    ("# overrides: see package.json\n", '{"pnpm": {"overrides": {"b": "1"}}}', 0),
+])
+def test_workspace_overrides_beside_package_overrides_fail(
+        repo, capsys, tmp_path, workspace, package, code):
+    """pnpm drops the workspace block silently when package.json has one."""
+    repo()
+    (tmp_path / "pnpm-workspace.yaml").write_text(WORKSPACE + workspace,
+                                                  encoding="utf-8")
+    (tmp_path / "package.json").write_text(package, encoding="utf-8")
+    assert c.main([]) == code
+    assert ("drops the other" in capsys.readouterr().err) is bool(code)
