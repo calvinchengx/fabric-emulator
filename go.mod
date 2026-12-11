@@ -1,6 +1,6 @@
 module github.com/calvinchengx/fabric-emulator
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/calvinchengx/entra-emulator v0.9.0
