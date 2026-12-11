@@ -12,7 +12,7 @@
 #
 # TARGETOS/TARGETARCH are supplied automatically by BuildKit. They are empty
 # under the legacy builder, where empty GOOS/GOARCH correctly mean "host".
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS build
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27@sha256:a9a48511c94092783cd3f8021dc1588e1a8c38c7a1a1365dc14014785c9da7bc AS build
 ARG VERSION=dev
 # The image is what serves the portal, so it carries the same identity the
 # released binaries do. Empty is honest for a local `docker build`.

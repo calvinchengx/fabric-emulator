@@ -27,7 +27,7 @@ MANIFESTS NOBODY IS WATCHING.** That is worse than no scanner, because it
 produces a green check. Adding a sixth scanner would not help; asking whether
 the five already here are still pointed at the repository is what was missing.
 
-THE SEVEN INVARIANTS, in three groups. The first three ask whether Dependabot
+THE EIGHT INVARIANTS, in four groups. The first three ask whether Dependabot
 still matches the tree. The next two ask whether anything SCANS what it finds
 there, and whether every tolerated risk declares how it ends. The last two ask
 the question none of those five can reach: whether THE MANIFESTS THEMSELVES
@@ -129,6 +129,11 @@ hold a dependency back silently.
    real reason -- `contract_gate.py` is written against the 0.18 fluent API
    that 1.0 removed, so raising the ceiling breaks the example at runtime
    rather than bumping a version -- and a `LIFT THIS` naming the port.
+
+8. **PNPM OVERRIDES ARE DECLARED IN ONE PLACE.** While the root
+   `package.json` has `pnpm.overrides`, an `overrides:` block in
+   `pnpm-workspace.yaml` is ignored without a word. Three security floors sat
+   there and never reached the lockfile, reading as protection the whole time.
 
 OFFLINE AND STDLIB-ONLY, like its neighbours: `make check` is deliberately
 runnable with nothing but Python, so `.github/dependabot.yml` is read with
@@ -312,6 +317,23 @@ def pnpm_members(root: pathlib.Path) -> set[str]:
             elif line.strip() and not line.startswith((" ", "\t", "#")):
                 break
     return members
+
+
+def shadowed_overrides(root: pathlib.Path) -> str | None:
+    """Why `pnpm-workspace.yaml`'s overrides are dead, or None if they are not."""
+    workspace, package = root / "pnpm-workspace.yaml", root / "package.json"
+    if not (workspace.is_file() and package.is_file()):
+        return None
+    if not re.search(r"^overrides:", workspace.read_text(encoding="utf-8"), re.M):
+        return None
+    manifest = json.loads(package.read_text(encoding="utf-8") or "{}")
+    if not manifest.get("pnpm", {}).get("overrides"):
+        return None
+    return (
+        "pnpm-workspace.yaml declares `overrides:` while package.json declares "
+        "`pnpm.overrides`. pnpm applies the package.json block and drops the "
+        "other without a word, so a security floor written there protects "
+        "nothing. Move it into package.json")
 
 
 # --- reading .github/dependabot.yml ------------------------------------------
@@ -740,6 +762,11 @@ def main(argv: list[str] | None = None) -> int:
                 "hold justified by a temporary fact becomes a permanent "
                 "decision on the strength of that fact unless something "
                 "re-asks the question")
+
+    # --- INVARIANT 8: pnpm overrides are declared in one place --------------
+    shadowed = shadowed_overrides(root)
+    if shadowed:
+        problems.append(shadowed)
 
     # --- INVARIANT 4: every ecosystem with manifests has a scanner ----------
     #
