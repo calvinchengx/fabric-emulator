@@ -119,9 +119,11 @@ func TestLoadTableThroughAnExternalShortcut(t *testing.T) {
 		case r.URL.Query().Get("list-type") == "2":
 			w.WriteHeader(http.StatusForbidden)
 		case r.URL.Path == "/sales/a.csv":
-			_, _ = fmt.Fprint(w, "id\n1\n")
+			_, _ = fmt.Fprint(w, "id,name\n1,x\n")
 		case r.URL.Path == "/sales/b.csv":
-			_, _ = fmt.Fprint(w, "id\n2\n")
+			_, _ = fmt.Fprint(w, "id,name\n2,x\n")
+		case r.URL.Path == "/sales/old/z.csv":
+			_, _ = fmt.Fprint(w, "id,name\n3,x\n")
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -141,8 +143,11 @@ func TestLoadTableThroughAnExternalShortcut(t *testing.T) {
 	}
 
 	for body, rows := range map[string]int{
-		`{"relativePath":"Files/s3/a.csv","pathType":"File"}`: 1,
-		`{"relativePath":"Files/s3","pathType":"Folder"}`:     2,
+		`{"relativePath":"Files/s3/a.csv","pathType":"File"}`:              1,
+		`{"relativePath":"Files/s3","pathType":"Folder"}`:                  2,
+		`{"relativePath":"Files/s3","pathType":"Folder","recursive":true}`: 3,
+		// The lakehouse's own three rows as well as the three behind the shortcut.
+		`{"relativePath":"Files","pathType":"Folder","recursive":true}`: 6,
 	} {
 		rig := newRig(t)
 		if op := rig.operation(t, rig.load(admin, "t", body)); op.Status != store.OpSucceeded || rig.rows(t, "t") != rows {
@@ -150,9 +155,7 @@ func TestLoadTableThroughAnExternalShortcut(t *testing.T) {
 		}
 	}
 	for body, want := range map[string]string{
-		`{"relativePath":"Files/s3","pathType":"Folder","recursive":true}`: "recursive load of one is not implemented",
-		`{"relativePath":"Files","pathType":"Folder","recursive":true}`:    "recursive load of one is not implemented",
-		`{"relativePath":"Files/s3/none.csv","pathType":"File"}`:           "Files/s3/none.csv: external target returned HTTP 404",
+		`{"relativePath":"Files/s3/none.csv","pathType":"File"}`: "Files/s3/none.csv: external target returned HTTP 404",
 		// Listed and then unreadable, and not listable at all.
 		`{"relativePath":"Files/s3/gone","pathType":"Folder"}`:   "Files/s3/gone/x.csv",
 		`{"relativePath":"Files/s3/denied","pathType":"Folder"}`: "HTTP 403",

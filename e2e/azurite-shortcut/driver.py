@@ -31,7 +31,13 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 
 import requests
-from azure.storage.blob import BlobSasPermissions, BlobServiceClient, generate_blob_sas
+from azure.storage.blob import (
+    BlobSasPermissions,
+    BlobServiceClient,
+    ContainerSasPermissions,
+    generate_blob_sas,
+    generate_container_sas,
+)
 
 FABRIC = os.environ.get("FABRIC", "http://fabric-emulator")
 ENTRA = os.environ.get("ENTRA", "http://entra-emulator:8443")
@@ -260,6 +266,61 @@ try:
     raise SystemExit("the blob still exists in Azurite — the delete never reached the target")
 except ResourceNotFoundError:
     print("delete through the shortcut removed the blob at the target (verified by SDK)")
+
+# ------------- 8. a recursive Load Table walks the folder at the target
+# Only a real List Blobs answer proves the listing and the reads that follow it.
+TREE = {"tree/a.csv": b"id\n1\n", "tree/deep/er/b.csv": b"id\n2\n3\n",
+        "tree/_SUCCESS": b"done", "treehouse/no.csv": b"id\n9\n"}
+for name, body in TREE.items():
+    svc.get_blob_client(CONTAINER, name).upload_blob(body, overwrite=True)
+list_sas = generate_container_sas(
+    account_name=ACCOUNT, container_name=CONTAINER, account_key=ACCOUNT_KEY,
+    permission=ContainerSasPermissions(read=True, list=True),
+    expiry=datetime.now(UTC) + timedelta(hours=1),
+)
+list_conn = fabric_post("/v1/connections", {
+    "displayName": "azurite-adls-list",
+    "connectivityType": "ShareableCloud",
+    "connectionDetails": {"type": "AzureDataLakeStorage",
+                          "creationMethod": "AzureDataLakeStorage",
+                          "parameters": [{"dataType": "Text", "name": "server", "value": "external-store"}, {"dataType": "Text", "name": "path", "value": "/"}]},
+    "credentialDetails": {"credentials": {
+        "credentialType": "SharedAccessSignature", "token": list_sas,
+    }},
+})
+fabric_post(
+    f"/v1/workspaces/{ws['id']}/items/{lakehouse['id']}/shortcuts",
+    {"path": "Files", "name": "adlslist",
+     "target": {"adlsGen2": {
+         "location": f"{AZURITE}/{ACCOUNT}/{CONTAINER}",
+         "subpath": "", "connectionId": list_conn["id"],
+     }}},
+)
+load = requests.post(
+    f"{FABRIC}/v1/workspaces/{ws['id']}/lakehouses/{lakehouse['id']}/tables/tree/load",
+    headers=HEADERS, timeout=60,
+    json={"relativePath": "Files/adlslist/tree", "pathType": "Folder", "recursive": True},
+)
+if load.status_code != 202:
+    raise SystemExit(f"load was not accepted: HTTP {load.status_code} {load.text[:300]}")
+for _ in range(300):
+    state = requests.get(f"{FABRIC}/v1/operations/{load.headers['x-ms-operation-id']}",
+                         headers=HEADERS, timeout=60).json()
+    if state["status"] not in ("NotStarted", "Running"):
+        break
+    time.sleep(0.2)
+if state["status"] != "Succeeded":
+    raise SystemExit(f"recursive load failed: {state}")
+log = requests.get(
+    f"{FABRIC}/{ws['id']}/{lakehouse['id']}/Tables/tree/_delta_log/00000000000000000000.json",
+    headers=ONELAKE_HEADERS, timeout=60,
+)
+log.raise_for_status()
+rows = sum(json.loads(a["add"]["stats"])["numRecords"]
+           for a in map(json.loads, log.text.splitlines()) if "add" in a)
+if rows != 3:  # a.csv has one row and deep/er/b.csv two; the sibling folder none
+    raise SystemExit(f"recursive load wrote {rows} rows, want 3")
+print("recursive Load Table through the shortcut loaded the whole folder (3 rows)")
 
 print("ADLS Gen2 half: PASS — real storage emulator, real SDK, real SAS through OneLake")
 
