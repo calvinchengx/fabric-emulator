@@ -107,14 +107,14 @@ func TestRecursiveLoadFilesRefusesKeysThatLeaveTheShortcut(t *testing.T) {
 	}
 }
 
-func TestRecursiveLoadFilesRefusesASecondListingPage(t *testing.T) {
+func TestRecursiveLoadFilesRefusesAListingThatNeverEnds(t *testing.T) {
 	for targetType, page := range map[string]string{
 		"AmazonS3": "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
 		"ADLSGen2": "<EnumerationResults><Blobs/><NextMarker>m</NextMarker></EnumerationResults>",
 	} {
 		got, refusal, _ := externalFolder(t, targetType, page, true)
-		if len(got) != 0 || !strings.Contains(refusal, "pagination is not supported") {
-			t.Errorf("%s: %q %q, want a refusal naming pagination", targetType, got, refusal)
+		if len(got) != 0 || !strings.Contains(refusal, "partial listing") {
+			t.Errorf("%s: %q %q, want a refusal of the partial listing", targetType, got, refusal)
 		}
 	}
 }

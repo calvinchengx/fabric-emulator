@@ -73,8 +73,8 @@ func TestExternalDeltaCommitsRefusesATruncatedS3Listing(t *testing.T) {
 	}
 	svc := New(st, nil)
 	sc := &store.Shortcut{Name: "orders", TargetType: "AmazonS3", TargetLocation: target.URL, TargetPath: "orders", ConnectionID: conn.ID}
-	if _, err := svc.ExternalDeltaCommits(sc); err == nil || !strings.Contains(err.Error(), "pagination is not supported") {
-		t.Fatalf("truncated listing: %v, want a refusal naming pagination", err)
+	if _, err := svc.ExternalDeltaCommits(sc); err == nil || !strings.Contains(err.Error(), "partial listing") {
+		t.Fatalf("truncated listing: %v, want a refusal of the partial listing", err)
 	}
 }
 
@@ -142,8 +142,8 @@ func TestExternalDeltaCommitsRefusesATruncatedBlobListing(t *testing.T) {
 	}
 	svc := New(st, nil)
 	sc := &store.Shortcut{Name: "orders", TargetType: "Dataverse", TargetLocation: target.URL, TargetPath: "orders", ConnectionID: conn.ID}
-	if _, err := svc.ExternalDeltaCommits(sc); err == nil || !strings.Contains(err.Error(), "pagination is not supported") {
-		t.Fatalf("truncated listing: %v, want a refusal naming pagination", err)
+	if _, err := svc.ExternalDeltaCommits(sc); err == nil || !strings.Contains(err.Error(), "partial listing") {
+		t.Fatalf("truncated listing: %v, want a refusal of the partial listing", err)
 	}
 }
 
