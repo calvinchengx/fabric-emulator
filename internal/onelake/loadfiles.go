@@ -15,9 +15,7 @@ import (
 // has: Contributor on a OneLake target's workspace, the connection's credential
 // for an external one. refusal says why nothing can be loaded, and err is the
 // emulator's own failure.
-//
-// One level of shortcut is followed: a target that is itself reached through
-// another shortcut reads as dangling, as it does on the data plane.
+// A target reached through further shortcuts is followed, as on the data plane.
 func (s *Service) LoadFiles(itemID, rel string, folder, recursive bool, principalID string, want func(string) bool) (files []*store.OneLakePath, refusal string, err error) {
 	if !folder {
 		p, derr := s.resolveRead(itemID, rel, principalID)
@@ -40,9 +38,9 @@ func (s *Service) LoadFiles(itemID, rel string, folder, recursive bool, principa
 		return nil, "", err
 	}
 	if sc != nil {
-		files, refusal, err = s.shortcutFiles(sc, remainder, rel, recursive, principalID, want)
+		files, refusal, err = s.shortcutFiles(sc, remainder, rel, recursive, principalID, oneShortcut, want)
 	} else {
-		files, refusal, err = s.folderFiles(itemID, rel, recursive, principalID, want)
+		files, refusal, err = s.folderFiles(itemID, rel, recursive, principalID, shortcutHops{}, want)
 	}
 	if refusal != "" || err != nil {
 		return nil, refusal, err
@@ -51,9 +49,10 @@ func (s *Service) LoadFiles(itemID, rel string, folder, recursive bool, principa
 	return files, "", nil
 }
 
-// folderFiles lists a folder of the item itself. A recursive listing also takes
-// in the shortcuts lying under the folder, which are folders of it to a client.
-func (s *Service) folderFiles(itemID, rel string, recursive bool, principalID string, want func(string) bool) ([]*store.OneLakePath, string, error) {
+// folderFiles lists a folder of an item. A recursive listing also takes in the
+// shortcuts lying under the folder, which are folders of it to a client. hops
+// is how many shortcuts were traversed to reach the folder.
+func (s *Service) folderFiles(itemID, rel string, recursive bool, principalID string, hops shortcutHops, want func(string) bool) ([]*store.OneLakePath, string, error) {
 	entries, err := s.Store.ListOneLakePaths(itemID, rel, recursive)
 	if err != nil {
 		return nil, "", err
@@ -71,12 +70,23 @@ func (s *Service) folderFiles(itemID, rel string, recursive bool, principalID st
 	if err != nil {
 		return nil, "", err
 	}
+	under := rel + "/"
+	if rel == "" {
+		under = "" // the item root, which a shortcut may target
+	}
 	for _, sc := range shortcuts {
 		at := joinPath(sc.Path, sc.Name)
-		if !strings.HasPrefix(at, rel+"/") {
+		if !strings.HasPrefix(at, under) {
 			continue
 		}
-		more, refusal, err := s.shortcutFiles(sc, "", at, true, principalID, want)
+		// Lying under the folder is not a direct link, but it is one more
+		// shortcut in the path, which is what ends a loop between folders.
+		next := hops
+		next.shortcuts++
+		if next.shortcuts > maxShortcutsInPath {
+			return nil, fmt.Sprintf("%s: the folder goes through more than %d shortcuts in one path", at, maxShortcutsInPath), nil
+		}
+		more, refusal, err := s.shortcutFiles(sc, "", at, true, principalID, next, want)
 		if refusal != "" || err != nil {
 			return nil, refusal, err
 		}
@@ -85,27 +95,24 @@ func (s *Service) folderFiles(itemID, rel string, recursive bool, principalID st
 	return files, "", nil
 }
 
-// shortcutFiles lists the folder at remainder under a shortcut, which the item
-// knows as rel.
-func (s *Service) shortcutFiles(sc *store.Shortcut, remainder, rel string, recursive bool, principalID string, want func(string) bool) ([]*store.OneLakePath, string, error) {
-	if sc.IsExternalTarget() {
-		return s.externalFiles(sc, remainder, rel, recursive, want)
-	}
-	if derr := s.authorizeShortcut(sc, principalID); derr != nil {
+// shortcutFiles lists the folder at remainder under a shortcut, which the
+// caller knows as rel.
+func (s *Service) shortcutFiles(sc *store.Shortcut, remainder, rel string, recursive bool, principalID string, hops shortcutHops, want func(string) bool) ([]*store.OneLakePath, string, error) {
+	end, derr := s.followShortcuts(sc, remainder, principalID, hops)
+	if derr != nil {
 		return nil, refusalFor(rel, derr), internalError(derr)
 	}
-	target := joinPath(sc.TargetPath, remainder)
-	entries, err := s.Store.ListOneLakePaths(sc.TargetItem, target, recursive)
-	if err != nil {
-		return nil, "", err
+	if end.external != nil {
+		return s.externalFiles(end.external, end.remainder, rel, recursive, want)
+	}
+	found, refusal, err := s.folderFiles(end.itemID, end.path, recursive, principalID, end.hops, want)
+	if refusal != "" || err != nil {
+		return nil, refusal, err
 	}
 	var files []*store.OneLakePath
-	for _, e := range entries {
-		if e.IsDir || !want(e.RelPath) {
-			continue
-		}
+	for _, e := range found {
 		out := *e
-		out.RelPath = joinPath(rel, strings.TrimPrefix(e.RelPath, target+"/"))
+		out.RelPath = joinPath(rel, strings.TrimPrefix(e.RelPath, end.path+"/"))
 		files = append(files, &out)
 	}
 	return files, "", nil

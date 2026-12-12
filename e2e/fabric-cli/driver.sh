@@ -610,6 +610,14 @@ fab cp /tmp/load/good/people.csv "$SRC/Files/shared/people.csv" -f || fail "uplo
 fab ln "$LT/Files/shared.Shortcut" --type oneLake --target "$SRC/Files/shared" -f || fail "fab ln"
 fab table load "$LT/Tables/via_file" --file "$LT/Files/shared.Shortcut/people.csv" || fail "load a file through the shortcut"
 fab table load "$LT/Tables/via_folder" --file "$LT/Files/shared.Shortcut" || fail "load a folder through the shortcut"
+# A target that is itself behind a shortcut: hop -> the shortcut above -> source.
+HOP="$WS/hop.Lakehouse"
+fab mkdir "$HOP" || fail "mkdir hop lakehouse"
+fab ln "$HOP/Files/again.Shortcut" --type oneLake --target "$LT/Files/shared.Shortcut" -f || fail "fab ln to a shortcut"
+fab table load "$HOP/Tables/via_chain" --file "$HOP/Files/again.Shortcut" || fail "load a folder through two shortcuts"
+SCHEMA=$(fab table schema "$HOP/Tables/via_chain") || fail "table schema of via_chain"
+echo "$SCHEMA" | grep -q "full_name" || fail "via_chain was not loaded from the file at the end of the chain"
+
 for t in via_file via_folder; do
   SCHEMA=$(fab table schema "$LT/Tables/$t") || fail "table schema of $t"
   echo "$SCHEMA" | grep -q "full_name" || fail "$t was not loaded from the shortcut's file"

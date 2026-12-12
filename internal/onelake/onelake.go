@@ -214,8 +214,8 @@ func parseRange(h string, size int64) (start, end int64, ok bool) {
 }
 
 // resolveRead returns the OneLakePath for rel within the item, following a
-// shortcut when the direct path is absent. Reads through a shortcut are
-// authorized against the TARGET workspace's RBAC — the trusted-workspace-
+// shortcut, and any its target leads into, when the direct path is absent.
+// Reads through a shortcut are authorized against each TARGET workspace's RBAC — the trusted-workspace-
 // access model (source workspace role already checked by the caller). A
 // target that was deleted after the shortcut was made dangles → 404.
 func (s *Service) resolveRead(itemID, rel, principalID string) (*store.OneLakePath, *dfsError) {
@@ -246,25 +246,25 @@ func (s *Service) resolveRead(itemID, rel, principalID string) (*store.OneLakePa
 		}
 		return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The path does not exist."}
 	}
-	if sc.IsExternalTarget() {
-		return s.resolveExternal(sc, remainder)
-	}
-	if derr := s.authorizeShortcut(sc, principalID); derr != nil {
+	end, derr := s.followShortcuts(sc, remainder, principalID, oneShortcut)
+	if derr != nil {
 		return nil, derr
 	}
-	target := joinPath(sc.TargetPath, remainder)
-	p, err := s.Store.GetOneLakePath(sc.TargetItem, target)
+	if end.external != nil {
+		return s.resolveExternal(end.external, end.remainder)
+	}
+	p, err := s.Store.GetOneLakePath(end.itemID, end.path)
 	if err == nil {
 		return p, nil
 	}
 	// A folder with no row of its own exists in the target as it would at home.
-	under, err := s.Store.HasOneLakeDescendants(sc.TargetItem, target)
+	under, err := s.Store.HasOneLakeDescendants(end.itemID, end.path)
 	if err != nil {
 		return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
 	}
 	if under {
 		now := s.Store.Now()
-		return &store.OneLakePath{ItemID: sc.TargetItem, RelPath: target, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
+		return &store.OneLakePath{ItemID: end.itemID, RelPath: end.path, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
 	}
 	return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The shortcut target path does not exist (dangling shortcut)."}
 }
