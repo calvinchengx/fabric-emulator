@@ -66,6 +66,10 @@ Dataverse remains unsupported and returns 501.
 - **External resolution:** ADLS Gen2 and Amazon S3 locations must be HTTP(S)
   URLs and name an existing Connection. Anonymous, Basic, Key, and SAS
   credentials are applied to read-through requests; failures surface as 502.
+- **Chains:** a target that is itself behind a shortcut is followed, with the
+  role checked on every target workspace, up to OneLake's documented 5 direct
+  shortcut-to-shortcut links and 10 shortcuts in one path
+  (`400 ShortcutChainTooDeep` past either).
 - **Not in listings:** the DFS list handler enumerates only real stored paths,
   so shortcut entries do **not** appear in directory listings.
 - **Writes don't follow:** PUT/PATCH/DELETE on a shortcut path write the source

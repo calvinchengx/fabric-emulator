@@ -968,7 +968,12 @@
       "ci:governance",
       "go:TestShortcutResolution",
       "go:TestShortcutAuthAndMissingItem",
-      "go:TestShortcutStore"
+      "go:TestShortcutStore",
+      "go:TestAShortcutToAShortcutReadsFromTheEndOfTheChain",
+      "go:TestEveryWorkspaceAlongAChainIsAuthorized",
+      "go:TestAChainIsBoundedAtFiveDirectLinks",
+      "go:TestAPathGoesThroughAtMostTenShortcuts",
+      "ci:fabric-cli"
     ]
   },
   "shortcuts-to-external-targets-s3-adls-gen2-dataverse": {
