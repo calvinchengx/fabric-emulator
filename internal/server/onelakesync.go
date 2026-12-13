@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -96,17 +97,35 @@ func sourceRoleName(sourceItem string) func(string) (string, error) {
 	}
 }
 
-// oneLakeShortcuts are the lakehouse's shortcut tables that are read from another
-// OneLake item: the ones whose source's security applies to the consumer's read.
-func oneLakeShortcuts(st *store.Store, lakeID string) ([]*store.Shortcut, error) {
+// shortcutTable is a lakehouse's shortcut table that is read through another
+// OneLake item, with every source whose security applies to the consumer's
+// read: one, or each the chain passes through. broken is a chain past OneLake's
+// limits, which nothing can read.
+type shortcutTable struct {
+	name    string
+	sources []store.ShortcutSource
+	broken  bool
+}
+
+func oneLakeShortcuts(st *store.Store, lakeID string) ([]shortcutTable, error) {
 	all, err := st.ListShortcuts(lakeID)
 	if err != nil {
 		return nil, err
 	}
-	var out []*store.Shortcut
+	var out []shortcutTable
 	for _, sc := range all {
-		if sc.Path == "Tables" && !sc.IsExternalTarget() && sc.TargetItem != "" {
-			out = append(out, sc)
+		if sc.Path != "Tables" || sc.IsExternalTarget() || sc.TargetItem == "" {
+			continue
+		}
+		end, err := st.FollowShortcuts(sc, "", store.OneShortcut, nil)
+		var deep *store.ShortcutDepthError
+		switch {
+		case errors.As(err, &deep):
+			out = append(out, shortcutTable{name: sc.Name, broken: true})
+		case err != nil:
+			return nil, err
+		default:
+			out = append(out, shortcutTable{name: sc.Name, sources: end.Sources})
 		}
 	}
 	return out, nil
@@ -279,7 +298,7 @@ EXEC sp_executesql @revoke_%[1]d;
 	// their own, so the predicate can narrow the consumer's read by what the source
 	// narrows. Columns are narrowed per principal (tds.SyncShortcutAccess); rows
 	// here, since a filter is the same for every member of its role.
-	source := map[string]*tableAccess{}
+	source := map[string][]*tableAccess{}
 	shortcuts, err := oneLakeShortcuts(st, lake.ID)
 	if err != nil {
 		return err
@@ -287,83 +306,91 @@ EXEC sp_executesql @revoke_%[1]d;
 	for _, sc := range shortcuts {
 		var table string
 		for _, t := range tables {
-			if strings.EqualFold(t, sc.Name) {
+			if strings.EqualFold(t, sc.name) {
 				table = t
 			}
 		}
 		if table == "" {
 			continue
 		}
-		srcRoles, err := st.EvaluatableRoles(sc.TargetItem)
-		if err != nil {
-			return err
-		}
-		name := sourceRoleName(sc.TargetItem)
-		for _, r := range srcRoles {
-			member := onelakesec.Role{Name: r.Name, DecisionRules: r.DecisionRules, Members: onelakesec.Members{Entra: []string{"sync"}}}
-			entries := onelakesec.Effective([]onelakesec.Role{member}, onelakesec.Principal{ObjectID: "sync"}, onelakesec.InputTables)
-			if !onelakesec.Allows(entries, sc.TargetPath) {
-				continue
-			}
-			dbName, _ := name(r.Name)
-			if consumerNames[dbName] {
-				return fmt.Errorf("OneLake security role %q cannot be synced: its name is taken", dbName)
-			}
-			lit := sqlLiteral(dbName)
-			keep = append(keep, lit)
-			fmt.Fprintf(&b, "IF DATABASE_PRINCIPAL_ID(%s) IS NULL CREATE ROLE %s;\n", lit, sqlIdent(dbName))
-			sa := source[table]
-			if sa == nil {
-				sa = &tableAccess{}
-				source[table] = sa
-			}
-			n := onelakesec.Narrowing(entries, sc.TargetPath)
-			if n == nil || n.Rows == "" {
-				sa.unfiltered = append(sa.unfiltered, lit)
-				continue
-			}
-			filter, cols, err := translateRowFilters(n.Rows, path.Base(sc.TargetPath), endpoint.columns[table])
+		// One layer per source: a row shows only when every one lets it through.
+		for _, src := range sc.sources {
+			srcRoles, err := st.EvaluatableRoles(src.ItemID)
 			if err != nil {
-				var uce *unknownColumnError
-				if errors.As(err, &uce) {
-					// As for the consumer's own roles: a column the source's schema no
-					// longer has fails the whole sync, not just this shortcut's rows.
-					return fmt.Errorf("Row-level security policy references a column that no longer exists. "+
-						"(source role %q, shortcut %q): %w", r.Name, sc.Name, err)
-				}
-				// As for the consumer's own: a filter outside OneLake's grammar shows
-				// no rows to the role's members.
-				sa.filtered = append(sa.filtered, roleFilter{role: lit, expr: "(1 = 0)"})
-				continue
+				return err
 			}
-			sa.filtered = append(sa.filtered, roleFilter{role: lit, expr: filter})
-			for _, c := range cols {
-				if !containsString(sa.used, c) {
-					sa.used = append(sa.used, c)
+			name := sourceRoleName(src.ItemID)
+			var sa *tableAccess
+			for _, r := range srcRoles {
+				member := onelakesec.Role{Name: r.Name, DecisionRules: r.DecisionRules, Members: onelakesec.Members{Entra: []string{"sync"}}}
+				entries := onelakesec.Effective([]onelakesec.Role{member}, onelakesec.Principal{ObjectID: "sync"}, onelakesec.InputTables)
+				if !onelakesec.Allows(entries, src.Path) {
+					continue
+				}
+				dbName, _ := name(r.Name)
+				if consumerNames[dbName] {
+					return fmt.Errorf("OneLake security role %q cannot be synced: its name is taken", dbName)
+				}
+				lit := sqlLiteral(dbName)
+				keep = append(keep, lit)
+				fmt.Fprintf(&b, "IF DATABASE_PRINCIPAL_ID(%s) IS NULL CREATE ROLE %s;\n", lit, sqlIdent(dbName))
+				if sa == nil {
+					sa = &tableAccess{}
+					source[table] = append(source[table], sa)
+				}
+				n := onelakesec.Narrowing(entries, src.Path)
+				if n == nil || n.Rows == "" {
+					sa.unfiltered = append(sa.unfiltered, lit)
+					continue
+				}
+				filter, cols, err := translateRowFilters(n.Rows, path.Base(src.Path), endpoint.columns[table])
+				if err != nil {
+					var uce *unknownColumnError
+					if errors.As(err, &uce) {
+						// As for the consumer's own roles: a column the source's schema no
+						// longer has fails the whole sync, not just this shortcut's rows.
+						return fmt.Errorf("Row-level security policy references a column that no longer exists. "+
+							"(source role %q, shortcut %q): %w", r.Name, sc.name, err)
+					}
+					// As for the consumer's own: a filter outside OneLake's grammar shows
+					// no rows to the role's members.
+					sa.filtered = append(sa.filtered, roleFilter{role: lit, expr: "(1 = 0)"})
+					continue
+				}
+				sa.filtered = append(sa.filtered, roleFilter{role: lit, expr: filter})
+				for _, c := range cols {
+					if !containsString(sa.used, c) {
+						sa.used = append(sa.used, c)
+					}
 				}
 			}
 		}
 	}
 	for _, t := range tables {
-		ta, sa := access[t], source[t]
-		if (ta == nil || len(ta.filtered) == 0) && (sa == nil || len(sa.filtered) == 0) {
+		ta, sas := access[t], source[t]
+		filtering := ta != nil && len(ta.filtered) > 0
+		for _, sa := range sas {
+			filtering = filtering || len(sa.filtered) > 0
+		}
+		if !filtering {
 			continue
 		}
-		var own, src rowLayer
+		var own rowLayer
+		var srcs []rowLayer
 		var used []string
 		if ta != nil {
 			own = rowLayer{ta.filtered, ta.unfiltered, ta.narrowed}
 			used = append(used, ta.used...)
 		}
-		if sa != nil {
-			src = rowLayer{sa.filtered, sa.unfiltered, nil}
+		for _, sa := range sas {
+			srcs = append(srcs, rowLayer{sa.filtered, sa.unfiltered, nil})
 			for _, c := range sa.used {
 				if !containsString(used, c) {
 					used = append(used, c)
 				}
 			}
 		}
-		b.WriteString(rowPolicy(t, own, src, used, endpoint.columns[t]))
+		b.WriteString(rowPolicy(t, own, used, endpoint.columns[t], srcs...))
 	}
 	fmt.Fprintf(&b, `DECLARE @stale nvarchar(max) = N'';
 SELECT @stale += N'ALTER ROLE ' + QUOTENAME(r.name) + N' DROP MEMBER ' + QUOTENAME(m.name) + N';'
@@ -428,11 +455,11 @@ type rowLayer struct {
 // rowPolicy creates one table's predicate function and security policy.
 //
 // The predicate is the AND of its layers — the consumer's roles and, for a
-// shortcut table, the source's: "the most restrictive outcome" wins, so a row is
+// shortcut table, each source's: "the most restrictive outcome" wins, so a row is
 // shown only when both let it through. Within a layer a reader is admitted by a
 // role that filters it and the filter holds, by a role that grants it whole, or
 // by being in no role of the layer at all.
-func rowPolicy(table string, own, src rowLayer, used []string, columns map[string]endpointColumn) string {
+func rowPolicy(table string, own rowLayer, used []string, columns map[string]endpointColumn, sources ...rowLayer) string {
 	sum := sha256.Sum256([]byte(table))
 	name := "OLS_rls_" + hex.EncodeToString(sum[:8])
 	fnName := "OLS_rlsfn_" + hex.EncodeToString(sum[:8])
@@ -452,7 +479,7 @@ func rowPolicy(table string, own, src rowLayer, used []string, columns map[strin
 		args = append(args, sqlIdent(col.Name))
 	}
 	var clauses []string
-	for _, layer := range []rowLayer{own, src} {
+	for _, layer := range append([]rowLayer{own}, sources...) {
 		var terms, none []string
 		for _, f := range layer.filtered {
 			terms = append(terms, "(IS_MEMBER("+f.role+") = 1 AND "+f.expr+")")
@@ -587,37 +614,68 @@ func shortcutAccess(st *store.Store, lake *store.Item, principal string) (tables
 		return nil, nil, nil, nil, err
 	}
 	for _, sc := range shortcuts {
-		tables = append(tables, sc.Name)
-		src, err := st.GetItem(sc.TargetWorkspace, sc.TargetItem)
-		if err != nil {
-			denied = append(denied, sc.Name)
-			continue
-		}
-		read, err := st.OneLakeReadAccess(src, principal, onelakesec.InputTables)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		if !read.Allowed || (!read.Full && !onelakesec.Allows(read.Entries, sc.TargetPath)) {
-			denied = append(denied, sc.Name)
-			continue
-		}
-		if !read.Full {
-			if n := onelakesec.Narrowing(read.Entries, sc.TargetPath); n != nil && len(n.Columns) > 0 {
-				if columns == nil {
-					columns = map[string][]string{}
+		tables = append(tables, sc.name)
+		refused := sc.broken
+		var permitted []string
+		narrowed := false
+		// Every source is asked, past the first refusal too: an owner is not bound
+		// by the DENY, and is still filtered by the source roles they are in.
+		for _, at := range sc.sources {
+			src, err := st.GetItem(at.WorkspaceID, at.ItemID)
+			if err != nil {
+				refused = true
+				continue
+			}
+			read, err := st.OneLakeReadAccess(src, principal, onelakesec.InputTables)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			if !read.Allowed || (!read.Full && !onelakesec.Allows(read.Entries, at.Path)) {
+				refused = true
+			} else if !read.Full {
+				if n := onelakesec.Narrowing(read.Entries, at.Path); n != nil && len(n.Columns) > 0 {
+					if narrowed {
+						permitted = columnsInBoth(permitted, n.Columns)
+					} else {
+						permitted, narrowed = n.Columns, true
+					}
 				}
-				columns[sc.Name] = n.Columns
+			}
+			roles, err := st.EvaluatableRoles(at.ItemID)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			access, err := st.EffectiveItemAccess(src, principal)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			for _, name := range oneLakeMembershipsAs(roles, principal, access, sourceRoleName(src.ID)) {
+				if !containsString(sourceRoles, name) {
+					sourceRoles = append(sourceRoles, name)
+				}
 			}
 		}
-		roles, err := st.EvaluatableRoles(sc.TargetItem)
-		if err != nil {
-			return nil, nil, nil, nil, err
+		switch {
+		case refused:
+			denied = append(denied, sc.name)
+		case narrowed:
+			if columns == nil {
+				columns = map[string][]string{}
+			}
+			columns[sc.name] = permitted
 		}
-		access, err := st.EffectiveItemAccess(src, principal)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		sourceRoles = append(sourceRoles, oneLakeMembershipsAs(roles, principal, access, sourceRoleName(src.ID))...)
 	}
 	return tables, denied, columns, sourceRoles, nil
+}
+
+// columnsInBoth are the columns two sources both permit, compared as SQL Server
+// compares names. None in common permits none.
+func columnsInBoth(a, b []string) []string {
+	out := []string{}
+	for _, c := range a {
+		if slices.ContainsFunc(b, func(d string) bool { return strings.EqualFold(c, d) }) {
+			out = append(out, c)
+		}
+	}
+	return out
 }

@@ -272,7 +272,7 @@ func TestAChainReportsTheStoresOwnFailures(t *testing.T) {
 			if _, err := db.Exec(statement); err != nil {
 				t.Fatal(err)
 			}
-			if _, derr := f.svc.followShortcuts(sc, "a.csv", "admin-1", oneShortcut); derr == nil || derr.code != "InternalError" {
+			if _, derr := f.svc.followShortcuts(sc, "a.csv", "admin-1", store.OneShortcut); derr == nil || derr.code != "InternalError" {
 				t.Fatalf("derr = %+v", derr)
 			}
 		})

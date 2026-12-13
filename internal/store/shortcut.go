@@ -163,6 +163,9 @@ func ExternalTargetTypes() []string {
 // source instead (docs/61).
 //
 // A source that no longer exists is not blocked here; there is nothing to read.
+// Every source a chain of shortcuts passes through is a source table of this
+// one, so a role narrowing any of them blocks it. A chain past OneLake's limits
+// is not blocked either, for the same reason.
 func (s *Store) DelegatedShortcutBlock(lake *Item, sc *Shortcut) (string, error) {
 	if sc.IsExternalTarget() || sc.TargetItem == "" {
 		return "", nil
@@ -174,18 +177,28 @@ func (s *Store) DelegatedShortcutBlock(lake *Item, sc *Shortcut) (string, error)
 	if mode != AccessModeDelegated {
 		return "", nil
 	}
-	roles, err := s.EvaluatableRoles(sc.TargetItem)
+	end, err := s.FollowShortcuts(sc, "", OneShortcut, nil)
+	var deep *ShortcutDepthError
+	if errors.As(err, &deep) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
-	for _, r := range roles {
-		member := onelakesec.Role{Name: r.Name, DecisionRules: r.DecisionRules, Members: onelakesec.Members{Entra: []string{"sync"}}}
-		entries := onelakesec.Effective([]onelakesec.Role{member}, onelakesec.Principal{ObjectID: "sync"}, onelakesec.InputTables)
-		if !onelakesec.Allows(entries, sc.TargetPath) {
-			continue
+	for _, src := range end.Sources {
+		roles, err := s.EvaluatableRoles(src.ItemID)
+		if err != nil {
+			return "", err
 		}
-		if n := onelakesec.Narrowing(entries, sc.TargetPath); n != nil {
-			return n.Why(), nil
+		for _, r := range roles {
+			member := onelakesec.Role{Name: r.Name, DecisionRules: r.DecisionRules, Members: onelakesec.Members{Entra: []string{"sync"}}}
+			entries := onelakesec.Effective([]onelakesec.Role{member}, onelakesec.Principal{ObjectID: "sync"}, onelakesec.InputTables)
+			if !onelakesec.Allows(entries, src.Path) {
+				continue
+			}
+			if n := onelakesec.Narrowing(entries, src.Path); n != nil {
+				return n.Why(), nil
+			}
 		}
 	}
 	return "", nil

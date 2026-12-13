@@ -246,25 +246,25 @@ func (s *Service) resolveRead(itemID, rel, principalID string) (*store.OneLakePa
 		}
 		return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The path does not exist."}
 	}
-	end, derr := s.followShortcuts(sc, remainder, principalID, oneShortcut)
+	end, derr := s.followShortcuts(sc, remainder, principalID, store.OneShortcut)
 	if derr != nil {
 		return nil, derr
 	}
-	if end.external != nil {
-		return s.resolveExternal(end.external, end.remainder)
+	if end.External != nil {
+		return s.resolveExternal(end.External, end.Remainder)
 	}
-	p, err := s.Store.GetOneLakePath(end.itemID, end.path)
+	p, err := s.Store.GetOneLakePath(end.ItemID, end.Path)
 	if err == nil {
 		return p, nil
 	}
 	// A folder with no row of its own exists in the target as it would at home.
-	under, err := s.Store.HasOneLakeDescendants(end.itemID, end.path)
+	under, err := s.Store.HasOneLakeDescendants(end.ItemID, end.Path)
 	if err != nil {
 		return nil, &dfsError{"InternalError", http.StatusInternalServerError, err.Error()}
 	}
 	if under {
 		now := s.Store.Now()
-		return &store.OneLakePath{ItemID: end.itemID, RelPath: end.path, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
+		return &store.OneLakePath{ItemID: end.ItemID, RelPath: end.Path, IsDir: true, CreatedAt: now, ModifiedAt: now}, nil
 	}
 	return nil, &dfsError{"PathNotFound", http.StatusNotFound, "The shortcut target path does not exist (dangling shortcut)."}
 }
