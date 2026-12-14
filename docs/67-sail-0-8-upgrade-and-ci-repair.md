@@ -109,8 +109,8 @@ Three things are red in a wider sense and belong on the same list:
   registry.terraform.io/microsoft/fabric: … context deadline exceeded` after two
   attempts, and passed on the next `main` run. The e2e depends on a live public
   registry, so it can go red for reasons invented outside this repository. A
-  mirrored provider directory (`terraform providers mirror`) or a `-plugin-dir`
-  install is the fix; a retry only shortens the window.
+  mirrored provider directory (`terraform providers mirror`) or an install from a
+  local plugin directory is the fix; a retry only shortens the window.
 
 ## 2. Sail 0.7.1 → 0.8.0
 

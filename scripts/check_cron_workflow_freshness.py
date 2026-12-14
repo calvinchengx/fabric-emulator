@@ -226,11 +226,18 @@ def _digest_at(sha: str, rel: str, slug: str):
 # A third-party action reference. `uses:` is the only line a pin bump rewrites:
 # it carries an owner/repo and a full commit SHA, and Dependabot changes nothing
 # else on it (the trailing `# vX.Y.Z` comment moves with it).
-_USES = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+")
+# The captured group is everything a pin bump must leave alone: the indentation,
+# the key and the action's name. Only the ref after `@` (and the version comment
+# that travels with it) may differ. A local `./…` action has no `@` and so never
+# matches -- an edit to one is an ordinary edit.
+_USES = re.compile(r"^(\s*(?:-\s*)?uses:\s*[^\s@#]+)@\S+(?:\s+#.*)?\s*$")
 
 
 def _pin_only(before: str, after: str) -> bool:
-    """True when two versions of a workflow differ ONLY in `uses:` pin lines.
+    """True when two versions of a workflow differ ONLY in `uses:` pins.
+
+    The action named on a changed line must be the same before and after:
+    swapping `actions/checkout` for another action is new logic, not a bump.
 
     Deliberately strict about everything else. A line count change, a new step,
     an edited `if:`/`with:`/`run:`/`env:`, a renamed job, a trigger edit — every
@@ -248,7 +255,8 @@ def _pin_only(before: str, after: str) -> bool:
     for old, new in zip(a, b, strict=True):
         if old == new:
             continue
-        if not (_USES.match(old) and _USES.match(new)):
+        was, now = _USES.match(old), _USES.match(new)
+        if not (was and now and was.group(1) == now.group(1)):
             return False
         changed = True
     return changed

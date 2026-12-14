@@ -463,6 +463,19 @@ def test_an_edited_comment_beside_a_pin_bump_is_not_pin_only():
     assert not cwf._pin_only(_PIN_BEFORE, body)
 
 
+@pytest.mark.parametrize("line", [
+    "      - uses: someone-else/checkout@2222222 # v2.0.0",   # another action
+    "      - uses: actions/setup-python@2222222 # v2.0.0",    # another action
+    "      - uses: ./.github/actions/checkout",                # local, unpinned
+    "        uses: actions/checkout@2222222 # v2.0.0",         # moved in the tree
+])
+def test_replacing_the_action_is_not_pin_only(line):
+    """A `uses:` line is not a licence by itself: only the ref may move."""
+    body = _PIN_AFTER.replace("      - uses: actions/checkout@2222222 # v2.0.0", line)
+    assert body != _PIN_AFTER
+    assert not cwf._pin_only(_PIN_BEFORE, body)
+
+
 def test_a_pin_only_delta_is_accepted_and_says_so(run, monkeypatch, tmp_path, capsys):
     """The acceptance is PRINTED. A relaxation that cannot be seen in the log is
     indistinguishable from a check that stopped looking."""

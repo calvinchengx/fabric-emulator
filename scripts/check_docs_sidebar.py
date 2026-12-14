@@ -33,6 +33,12 @@ the JS source compiles in Python as-is. If it ever stops doing so, this fails
 loudly rather than falling back to a copy — a silent fallback would rebuild
 exactly the bug being removed.
 
+A NAME MUST SURVIVE THE SLUGGER. Starlight derives a page's route from the file
+name and drops what it does not allow -- a `.` among them -- so
+`67-sail-0.8.md` is served as `67-sail-08`, the sidebar's literal slug names no
+page, and the site build fails. Comparing names to slugs as written passed that,
+so a name outside lowercase letters, digits, `-` and `_` fails here instead.
+
 ONE DIRECTION ONLY. Sidebar entries with no docs/ source are legitimate — the
 landing page and the generated parity-history pages are synthesized by
 sync-docs.mjs — and a slug pointing at nothing already fails the Starlight
@@ -54,6 +60,10 @@ SYNC_DOCS = ROOT / "website" / "scripts" / "sync-docs.mjs"
 # `const DOC_RE = /…/;` — the literal, unanchored to any particular body so a
 # future edit to the pattern is picked up rather than rejected.
 _DOC_RE_DECL = re.compile(r"^const\s+DOC_RE\s*=\s*/(?P<body>.+)/(?P<flags>[a-z]*);\s*$", re.M)
+
+
+# The characters Starlight's slugger leaves as they are.
+_ROUTABLE = re.compile(r"[a-z0-9_-]+")
 
 
 class PatternUnavailable(RuntimeError):
@@ -105,6 +115,15 @@ def main():
     docs = sorted(p.name for p in DOCS.glob("*.md") if published.match(p.name))
     if not docs:
         print("check_docs_sidebar: parsed no published docs from docs/")
+        return 1
+
+    unroutable = [name for name in docs if not _ROUTABLE.fullmatch(name[:-3])]
+    if unroutable:
+        print("check_docs_sidebar: the site would serve these docs under a different")
+        print("name than the file's, so no sidebar slug written from the name works.\n")
+        for name in unroutable:
+            print(f"  docs/{name}")
+        print("\nUse only lowercase letters, digits, `-` and `_` (`0.8` -> `0-8`).")
         return 1
 
     missing = [name for name in docs if name[:-3] not in slugs]
