@@ -105,7 +105,7 @@ func TestAMultiPacketMessageUnderTheCeilingIsJoinedIntact(t *testing.T) {
 func TestAnEOMLessStreamIsRefusedRatherThanAccumulated(t *testing.T) {
 	const limit = 4 << 10
 	src := &endlessPackets{}
-	_, data, err := readMessageBounded(src, limit)
+	_, _, data, err := readMessageBounded(src, limit)
 	if err == nil {
 		t.Fatalf("an endless EOM-less stream was accepted as a %d-byte message; "+
 			"nothing bounds the accumulation", len(data))
@@ -125,7 +125,7 @@ func TestAnEOMLessStreamIsRefusedRatherThanAccumulated(t *testing.T) {
 	// message of precisely the documented size, which is the half of an
 	// inclusive bound nobody notices until it bites.
 	exact := frame(PktSQLBatch, statusEOM, make([]byte, limit))
-	if _, got, err := readMessageBounded(bytes.NewReader(exact), limit); err != nil {
+	if _, _, got, err := readMessageBounded(bytes.NewReader(exact), limit); err != nil {
 		t.Errorf("a message of exactly the ceiling (%d) was refused: %v", limit, err)
 	} else if len(got) != limit {
 		t.Errorf("a message of exactly the ceiling came back %d bytes, want %d",
@@ -154,7 +154,7 @@ func TestTheCeilingRefusalIsDistinguishableFromAMalformedFrame(t *testing.T) {
 		t.Errorf("a malformed frame is being reported as an oversized message: %v", err)
 	}
 
-	_, _, over := readMessageBounded(&endlessPackets{}, 4<<10)
+	_, _, _, over := readMessageBounded(&endlessPackets{}, 4<<10)
 	if over == nil {
 		t.Fatal("an endless EOM-less stream was accepted")
 	}
