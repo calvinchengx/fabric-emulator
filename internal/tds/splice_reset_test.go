@@ -10,6 +10,7 @@ import (
 	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/microsoft/go-mssqldb/msdsn"
 
 	"github.com/calvinchengx/fabric-emulator/internal/testsupport"
 	"github.com/calvinchengx/fabric-emulator/internal/tsql"
@@ -172,6 +173,15 @@ func TestSpliceDropsPendingWritesOnAReset(t *testing.T) {
 // through the splice, comes back clean -- as it does against SQL Server itself.
 func TestSpliceResetsAPooledSessionOnARealEngine(t *testing.T) {
 	testsupport.OpenMSSQL(t) // skips without WAREHOUSE_MSSQL_DSN
+	// The Windows leg's engine is LocalDB over a named pipe, which insists on
+	// TLS, and the splice cannot speak it (client.go). No splice, no witness.
+	cfg, err := msdsn.Parse(testsupport.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Protocols) == 1 && cfg.Protocols[0] == "np" {
+		t.Skip("the splice cannot reach a named-pipe engine that mandates encryption")
+	}
 	be, err := NewSQLServerBackend(testsupport.DSN(t))
 	if err != nil {
 		t.Fatal(err)
