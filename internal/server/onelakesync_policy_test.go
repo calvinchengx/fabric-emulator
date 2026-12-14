@@ -149,7 +149,7 @@ func TestRowPolicyComposesLayersWithAnd(t *testing.T) {
 	}
 	src := rowLayer{unfiltered: []string{sqlLiteral("OLS_src_1")}}
 
-	out := rowPolicy("sales", own, src, []string{"region"}, cols)
+	out := rowPolicy("sales", own, []string{"region"}, cols, src)
 	ddl := unwrap(out)
 
 	for _, want := range []string{
@@ -201,12 +201,12 @@ func TestRowPolicyComposesLayersWithAnd(t *testing.T) {
 func TestRowPolicyKeepsAHostileRoleNameInsideItsLiteral(t *testing.T) {
 	cols := map[string]endpointColumn{"id": {Name: "id", Type: "int"}}
 	hostile := sqlLiteral("x') OR 1=1 --")
-	out := rowPolicy("t", rowLayer{unfiltered: []string{hostile}}, rowLayer{}, []string{"id"}, cols)
+	out := rowPolicy("t", rowLayer{unfiltered: []string{hostile}}, []string{"id"}, cols)
 	if !strings.Contains(unwrap(out), "IS_MEMBER(N'x'') OR 1=1 --') = 1") {
 		t.Errorf("the quote in the role name was not doubled in the literal:\n%s", unwrap(out))
 	}
 	// And a table name with a bracket is an identifier, not syntax.
-	out = rowPolicy("a]b", rowLayer{unfiltered: []string{sqlLiteral("r")}}, rowLayer{}, []string{"id"}, cols)
+	out = rowPolicy("a]b", rowLayer{unfiltered: []string{sqlLiteral("r")}}, []string{"id"}, cols)
 	if !strings.Contains(out, "ON [dbo].[a]]b]") {
 		t.Errorf("table identifier not bracket-escaped:\n%s", out)
 	}
@@ -222,12 +222,12 @@ func TestRowPolicyWithNoColumnsUsedPicksTheLeastColumn(t *testing.T) {
 		"mid": {Name: "mid", Type: "int"},
 	}
 	layer := rowLayer{unfiltered: []string{sqlLiteral("r")}}
-	first := rowPolicy("t", layer, rowLayer{}, nil, cols)
+	first := rowPolicy("t", layer, nil, cols)
 	if !strings.Contains(first, "(@p0 varchar(5))") || !strings.Contains(first, "SELECT @p0 AS [abc]") {
 		t.Errorf("did not bind the least column [abc]:\n%s", first)
 	}
 	for i := 0; i < 20; i++ {
-		if again := rowPolicy("t", layer, rowLayer{}, nil, cols); again != first {
+		if again := rowPolicy("t", layer, nil, cols); again != first {
 			t.Fatalf("output varies between runs:\n%s\n%s", first, again)
 		}
 	}
@@ -238,9 +238,9 @@ func TestRowPolicyWithNoColumnsUsedPicksTheLeastColumn(t *testing.T) {
 func TestRowPolicyNamesFollowTheTable(t *testing.T) {
 	cols := map[string]endpointColumn{"id": {Name: "id", Type: "int"}}
 	layer := rowLayer{unfiltered: []string{sqlLiteral("r")}}
-	a := rowPolicy("orders", layer, rowLayer{}, []string{"id"}, cols)
-	b := rowPolicy("orders", layer, rowLayer{}, []string{"id"}, cols)
-	c := rowPolicy("customers", layer, rowLayer{}, []string{"id"}, cols)
+	a := rowPolicy("orders", layer, []string{"id"}, cols)
+	b := rowPolicy("orders", layer, []string{"id"}, cols)
+	c := rowPolicy("customers", layer, []string{"id"}, cols)
 	if a != b {
 		t.Error("the same table produced different DDL")
 	}

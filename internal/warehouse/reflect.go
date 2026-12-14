@@ -3,6 +3,7 @@ package warehouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"path"
@@ -131,14 +132,23 @@ func (r *Reflector) Reflect(ctx context.Context, db *sql.DB, st *store.Store, it
 		}
 		var fp string
 		var err error
-		if src.external != nil {
+		if src.broken {
+			err = errBrokenChain
+		} else if src.external != nil {
 			fp, err = deltaFingerprintExternal(r.External, src.external)
 		} else {
 			fp, err = deltaFingerprint(st, src.item, src.root)
 		}
 		if err != nil {
 			// Not a Delta table (no _delta_log): skipped, not fatal — same as a
-			// stray folder under Tables/ has always been.
+			// stray folder under Tables/ has always been. A shortcut that stops
+			// resolving to one takes what it reflected earlier with it.
+			if src.shortcut && src.external == nil && (!known || present[strings.ToLower(name)]) {
+				if err := dropReflected(ctx, db, name); err != nil {
+					return done, fmt.Errorf("reflect %q: dropping a shortcut table that no longer resolves: %w", name, err)
+				}
+				delete(it.seen, name)
+			}
 			continue
 		}
 		if src.blocked != "" {
@@ -150,7 +160,15 @@ func (r *Reflector) Reflect(ctx context.Context, db *sql.DB, st *store.Store, it
 			continue
 		}
 		if src.blocked != "" {
-			cols, err := blockedColumns(st, src.item, src.root, name)
+			var cols []string
+			if src.external != nil {
+				var ext *Table
+				if ext, err = readExternalDeltaTable(r.External, src.external, name); err == nil {
+					cols = ext.Columns
+				}
+			} else {
+				cols, err = blockedColumns(st, src.item, src.root, name)
+			}
 			if err != nil {
 				return done, fmt.Errorf("reflect %q: reading the Delta schema: %w", name, err)
 			}
@@ -216,6 +234,9 @@ func existingTables(ctx context.Context, db *sql.DB) (map[string]bool, bool) {
 	return out, true
 }
 
+// errBrokenChain is a shortcut whose chain runs past OneLake's limits.
+var errBrokenChain = errors.New("the shortcut chain is too deep to resolve")
+
 // deltaFingerprint identifies a Delta table's current state cheaply enough to
 // check on every login: the names of its _delta_log commits, which change on
 // every write and require listing one directory rather than reading any data.
@@ -254,9 +275,14 @@ type tableSource struct {
 	// blocked is why the table cannot be read, when it cannot: a OneLake shortcut
 	// whose source has row or column security, on an endpoint in delegated identity
 	// mode. Such a table is reflected as a view that refuses every read with this
-	// reason. Never set alongside external — delegated-mode blocking is a OneLake
-	// security question, and an external target carries no OneLake security to ask.
+	// reason. An external table is blocked only when the chain to it passes through
+	// a secured OneLake source: the external target itself carries no OneLake
+	// security to ask.
 	blocked string
+	// shortcut marks a table read through a shortcut, and broken one whose chain
+	// runs past OneLake's limits. What was reflected under the name is dropped
+	// when the source can no longer be read: its security is no longer known.
+	shortcut, broken bool
 	// external is set instead of item/root for an ADLS Gen2, Amazon S3 or
 	// Dataverse shortcut: its Delta table is read over HTTP through Reflector's
 	// External, not the store.
@@ -306,7 +332,19 @@ func tableSources(st *store.Store, itemID string) ([]tableSource, error) {
 		if sc.TargetItem == "" {
 			continue
 		}
-		src := tableSource{name: sc.Name, item: sc.TargetItem, root: sc.TargetPath}
+		end, err := st.FollowShortcuts(sc, "", store.OneShortcut, nil)
+		var deep *store.ShortcutDepthError
+		if errors.As(err, &deep) {
+			out = append(out, tableSource{name: sc.Name, shortcut: true, broken: true})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		src := tableSource{name: sc.Name, item: end.ItemID, root: end.Path, shortcut: true}
+		if end.External != nil {
+			src = tableSource{name: sc.Name, external: end.External.Under(end.Remainder), shortcut: true}
+		}
 		// The lakehouse is looked up only when there is a shortcut to judge, so a
 		// lakehouse with none costs nothing.
 		if lake == nil {
