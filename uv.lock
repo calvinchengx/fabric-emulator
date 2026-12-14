@@ -1677,7 +1677,7 @@ jupyter = [
 ]
 lint = [
     { name = "ruff", specifier = ">=0.14,<0.18" },
-    { name = "ty", specifier = ">=0.0.1a14" },
+    { name = "ty", specifier = "==0.0.91" },
 ]
 mcp = [{ name = "mcp", specifier = ">=2,<3" }]
 mlflow = [{ name = "mlflow", specifier = ">=3.15,<4" }]

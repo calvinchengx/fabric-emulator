@@ -1402,7 +1402,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     name: Portal builds from source
-    runs-on: ubuntu-latest
+    # PINNED TO 24.04, not `ubuntu-latest`. `ubuntu-latest` moved to 26.04
+    # (resolute), whose archive no longer carries the fonts and X packages that
+    # `playwright install --with-deps chromium` still asks apt for — fonts-unifont,
+    # xfonts-cyrillic, xfonts-scalable, fonts-ipafont-gothic, fonts-wqy-zenhei,
+    # fonts-tlwg-loma-otf and fonts-freefont-ttf. apt exits 100 with "Unable to
+    # locate package", Playwright reports "Failed to install browsers", and the
+    # retry loop below cannot help because the packages do not exist at any
+    # retry count. Two jobs failed this way before the pin.
+    #
+    # 24.04 is the last LTS whose archive satisfies the list. LIFT THIS when
+    # Playwright's dependency list drops those fonts, which is a Playwright
+    # release rather than a runner image: check `npx playwright install-deps
+    # --dry-run` on 26.04 before moving the pin.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1966,7 +1979,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     name: The Flow view's terminal pane, in a real browser (containerized)
-    runs-on: ubuntu-latest
+    # 24.04 for the reason written out on the `portal` job above: the 26.04
+    # archive lacks the font packages `playwright install --with-deps` resolves,
+    # and this job runs the same install.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

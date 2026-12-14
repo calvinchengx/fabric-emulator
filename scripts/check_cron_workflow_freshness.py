@@ -48,6 +48,22 @@ with no history still fails, and a recorded one that HAS since run its
 committed bytes fails too, naming the entry to delete. An allowance nobody
 revisits is how a ledger stops describing the tree and starts excusing it.
 
+A PIN-ONLY DELTA IS NOT A NEW VERSION OF THE LOGIC. Dependabot's weekly
+actions bump rewrites `uses:` SHA lines in every workflow that references those
+actions, and five of them are cron-only: pbix-desktop, real-fabric, sempy,
+spark-jvm, xmla. Re-running all five on every bump costs hours of runner time to
+re-prove orchestration that did not change, so the honest reading is the other
+way round: when the ONLY differing lines are `uses:` pins, the newest run still
+witnesses the job graph, the triggers and the steps. The check accepts it and
+PRINTS the acceptance with the sha, so the relaxation is visible in the log
+rather than implied by a green tick.
+
+What still covers the pins themselves, which is why this is not a hole: a
+Dependabot bump arrives as its own reviewed pull request, `Dependency review`
+runs on it, and the next scheduled run exercises the new action. A change to a
+step, a trigger, an `if:`, a `with:` block or a `run:` line is NOT pin-only and
+still fails here until someone runs it.
+
 WHAT IT DELIBERATELY DOES NOT DO. It does not fail on a workflow that has never
 run at all when the repository has no runs to read (a fresh clone, a fork), and
 it does not police whether the run PASSED — a red cron run is a normal finding
@@ -168,18 +184,19 @@ def _digest(text: str) -> str:
 
 
 _AT_SHA: dict = {}
+_AT_TEXT: dict = {}
 
 
-def _digest_at(sha: str, rel: str, slug: str):
-    """The workflow's digest as of `sha`, or None when it cannot be read.
+def _text_at(sha: str, rel: str, slug: str):
+    """The workflow's text as of `sha`, or None when it cannot be read.
 
     Local git first — in a full clone the object is usually right there, and it
     costs no API call. The API is the fallback for a shallow checkout, and for
     a run whose branch has since been deleted: GitHub keeps the commit even
     when the ref is gone, which is exactly the case after a squash-merge.
     """
-    if (sha, rel) in _AT_SHA:
-        return _AT_SHA[(sha, rel)]
+    if (sha, rel) in _AT_TEXT:
+        return _AT_TEXT[(sha, rel)]
     text = None
     local = subprocess.run(["git", "show", f"{sha}:{rel}"],
                            cwd=ROOT, capture_output=True, text=True)
@@ -194,12 +211,51 @@ def _digest_at(sha: str, rel: str, slug: str):
                 text = base64.b64decode(api.stdout.strip()).decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 text = None
-    result = _digest(text) if text is not None else None
-    _AT_SHA[(sha, rel)] = result
-    return result
+    _AT_TEXT[(sha, rel)] = text
+    return text
 
 
-def _run_of_this_version(stem: str, rel: str, want: str, slug: str):
+def _digest_at(sha: str, rel: str, slug: str):
+    """The workflow's digest as of `sha`, or None when it cannot be read."""
+    if (sha, rel) not in _AT_SHA:
+        text = _text_at(sha, rel, slug)
+        _AT_SHA[(sha, rel)] = _digest(text) if text is not None else None
+    return _AT_SHA[(sha, rel)]
+
+
+# A third-party action reference. `uses:` is the only line a pin bump rewrites:
+# it carries an owner/repo and a full commit SHA, and Dependabot changes nothing
+# else on it (the trailing `# vX.Y.Z` comment moves with it).
+_USES = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+")
+
+
+def _pin_only(before: str, after: str) -> bool:
+    """True when two versions of a workflow differ ONLY in `uses:` pin lines.
+
+    Deliberately strict about everything else. A line count change, a new step,
+    an edited `if:`/`with:`/`run:`/`env:`, a renamed job, a trigger edit — every
+    one of those fails this and keeps the workflow stale until it is dispatched.
+    A comment edited on a line that is not a `uses:` reference is an ordinary
+    edit and keeps the workflow stale; the trailing `# vX.Y.Z` on a pin is part
+    of the pin and moves with it. At least one line must differ, otherwise the
+    digests would have matched already.
+    """
+    a = before.replace("\r\n", "\n").split("\n")
+    b = after.replace("\r\n", "\n").split("\n")
+    if len(a) != len(b) or a == b:
+        return False
+    changed = False
+    for old, new in zip(a, b, strict=True):
+        if old == new:
+            continue
+        if not (_USES.match(old) and _USES.match(new)):
+            return False
+        changed = True
+    return changed
+
+
+def _run_of_this_version(stem: str, rel: str, want: str, slug: str,
+                         current: str | None = None):
     """(epoch, conclusion) of a run that executed the CURRENT bytes, or None.
 
     Returns the sentinel `UNREADABLE` when runs exist but none of their
@@ -233,18 +289,30 @@ def _run_of_this_version(stem: str, rel: str, want: str, slug: str):
     if not runs:
         return NEVER_RUN
     resolved = 0
+    pin_only_run = None
     for run in runs:
-        got = _digest_at(run.get("headSha", ""), rel, slug)
+        sha = run.get("headSha", "")
+        got = _digest_at(sha, rel, slug)
         if got is None:
             continue
         resolved += 1
+        created = run["createdAt"].replace("Z", "+00:00")
+        epoch = int(datetime.datetime.fromisoformat(created).timestamp())
         if got == want:
-            created = run["createdAt"].replace("Z", "+00:00")
-            return (int(datetime.datetime.fromisoformat(created).timestamp()),
-                    run.get("conclusion"))
+            return (epoch, run.get("conclusion"))
+        # The run is of a different digest. If the ONLY difference is a
+        # third-party `uses:` pin, the orchestration this check exists to prove
+        # is the same one, and the acceptance is reported rather than assumed.
+        # The first such run wins, which is the newest.
+        if pin_only_run is None and current is not None:
+            then = _text_at(sha, rel, slug)
+            if then is not None and _pin_only(then, current):
+                pin_only_run = (epoch, run.get("conclusion"), sha[:12])
     if resolved == 0:
         print(f"    {stem}: no run's workflow version could be read")
         return UNREADABLE
+    if pin_only_run is not None:
+        return pin_only_run
     # Runs exist and none of them ran these bytes: genuinely stale. The newest
     # is reported, because "what DID run last" is what a reader needs next.
     newest = runs[0]["createdAt"].replace("Z", "+00:00")
@@ -286,19 +354,22 @@ def main() -> int:
         print(f"FAIL: {exc}")
         return 1
 
-    cron_only, stale, unknown, never, ran_since = [], [], [], [], []
+    cron_only, stale, unknown, never, ran_since, pins = [], [], [], [], [], []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         if path.name in EXEMPT:
             continue
-        if _triggers(path.read_text(encoding="utf-8")) & PUSH_TRIGGERS:
+        text = path.read_text(encoding="utf-8")
+        if _triggers(text) & PUSH_TRIGGERS:
             continue
         cron_only.append(path.stem)
-        rel = path.relative_to(ROOT).as_posix()
-        want = _digest(path.read_text(encoding="utf-8"))
+        rel = (path.relative_to(ROOT).as_posix()
+               if path.is_relative_to(ROOT) else path.name)
+        want = _digest(text)
         # `slug` is only resolved for a shallow clone above, but the API
         # fallback needs it whenever a run's commit is not in the local object
         # store — which is the ordinary case for a deleted branch.
-        run = _run_of_this_version(path.stem, rel, want, slug or _repo_slug())
+        run = _run_of_this_version(path.stem, rel, want, slug or _repo_slug(),
+                                   current=text)
         if run is NEVER_RUN:
             never.append(path.stem)
             continue
@@ -312,8 +383,11 @@ def main() -> int:
             ran_since.append((path.stem, "these bytes" if len(run) == 2
                               else "an earlier version"))
         if len(run) == 3:
-            ran, conclusion, _ = run
-            stale.append((path.stem, ran, conclusion))
+            ran, conclusion, why = run
+            if why == "stale":
+                stale.append((path.stem, ran, conclusion))
+            else:
+                pins.append((path.stem, ran, why))
 
     if not cron_only:
         print("FAIL: no cron-only workflows found — the trigger parse is broken,")
@@ -374,6 +448,15 @@ def main() -> int:
                   f"recent run was {_utc(ran)} ({conclusion}) of a different version")
             print(f"      gh workflow run {stem}.yml --ref <a branch holding these bytes>")
         return 1
+
+    if pins:
+        # Printed even though it is not a failure: a relaxation nobody can see
+        # is indistinguishable from a check that stopped looking.
+        print("\nAccepted as a pin-only change — every differing line is a "
+              "`uses:` reference, so the logic under test is the one that ran:")
+        for stem, ran, sha in pins:
+            print(f"  {stem}: newest run {_utc(ran)} is {sha}, differing only in "
+                  f"third-party action pins")
 
     print("every cron-only workflow has been run in its committed version")
     return 0

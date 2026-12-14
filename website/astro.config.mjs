@@ -98,6 +98,7 @@ export default defineConfig({
             { slug: '64-logging-quality' },
             { slug: '65-api-surface-coverage' },
             { slug: '66-gate-inventory' },
+            { slug: '67-sail-0.8-upgrade-and-ci-repair' },
           ],
         },
         {
