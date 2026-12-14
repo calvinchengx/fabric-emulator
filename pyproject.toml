@@ -2,7 +2,29 @@
 name = "fabric-emulator-python"
 version = "0.1.0"
 description = "Locked Python tooling and end-to-end witnesses for fabric-emulator"
-requires-python = ">=3.12"
+# CAP AT <3.14, and this one IS a 3.14 problem where the last one was not.
+#
+# Dependabot's `python` group could not resolve, and its updater failed before
+# it could open any pull request: `great-expectations>=1.25.0` requires
+# `pydantic>=2.13.0` on `python_full_version >= '3.14'`, while
+# `dbt-databricks==1.13.1` caps `pydantic<2.13.0`. Reproduced OUTSIDE this
+# repository, so it is a fact about the two packages rather than about our pins:
+#
+#   uv pip compile --python-version 3.14  ->  No solution found
+#   uv pip compile --python-version 3.12  ->  resolves
+#
+# The marker is load-bearing here. e2e/fabric-cli/pyproject.toml records the
+# opposite result for `ms-fabric-cli`'s unconditional `pyyaml==6.0.2`, where
+# capping at `<3.14` failed identically — a cap only helps when the conflict
+# itself is gated on the version, which this one is.
+#
+# Nothing here is tested above 3.12: every workflow pins `python-version: '3.12'`
+# and every image runs `python:3.12-slim`. 3.13 stays available because it
+# resolves today, so the cap states the real ceiling rather than the tested one.
+#
+# LIFT THIS when dbt-databricks raises its pydantic ceiling past 2.13; then the
+# `python` group can carry `great-expectations` again.
+requires-python = ">=3.12,<3.14"
 dependencies = []
 
 [dependency-groups]
