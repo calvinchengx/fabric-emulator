@@ -67,10 +67,21 @@ test = [
 ]
 lint = [
     "ruff>=0.14,<0.18",
-    # Astral's type checker. Pre-1.0, so pinned tight: a minor bump can change
-    # which inferences it makes, and a type checker that changes its mind
+    # Astral's type checker. Pre-1.0, so pinned to ONE version: a patch bump can
+    # change which inferences it makes, and a type checker that changes its mind
     # between runs is a broken build nobody caused.
-    "ty>=0.0.1a14",
+    #
+    # THE SPECIFIER USED TO DISAGREE WITH THAT SENTENCE. It read
+    # `>=0.0.1a14` with no ceiling, so Dependabot's grouped python bump moved
+    # 0.0.91 -> 0.0.92 (#748) and ty began reporting 51
+    # `missing-union-attribute` diagnostics on code nobody had touched. The
+    # diagnostics are real narrowing gaps in scripts/ and python/tests/ — they
+    # are simply findings a newer ty can see, which is exactly why the bump has
+    # to be its own decision rather than a passenger in a thirty-package group.
+    #
+    # LIFT THIS when those 51 are fixed; then relax to `>=0.0.91,<0.1` and let
+    # the grouped bump carry it again.
+    "ty==0.0.91",
 ]
 adls-sdk = [
     "azure-storage-blob>=12.24,<13",

@@ -55,6 +55,17 @@ def test_fails_and_names_the_unreachable_doc(site, capsys):
     assert "astro.config.mjs" in out, "the message must say where to add it"
 
 
+@pytest.mark.parametrize("stem", ["67-sail-0.8", "12-Entra", "13-a b"])
+def test_a_name_the_slugger_rewrites_fails_even_with_a_matching_slug(site, capsys, stem):
+    # The literal slug matches the file name, and the site build still fails:
+    # the page is served under the slugged name.
+    site(docs=[f"{stem}.md"], slugs=[stem])
+    assert c.main() == 1
+    out = capsys.readouterr().out
+    assert f"docs/{stem}.md" in out
+    assert "different" in out
+
+
 # --- the PUBLISHED pattern must match what the site actually publishes --------
 
 @pytest.mark.parametrize("name,published", [

@@ -411,3 +411,95 @@ def test_the_real_ledger_parses_and_every_entry_is_complete():
     recorded = cwf._bootstrap()
     for stem, entry in recorded.items():
         assert entry["why"].strip() and entry["exit_when"].strip(), stem
+
+
+# --- a pin-only delta is not a new version of the LOGIC ----------------------
+#
+# Measured against the real tree: Dependabot's weekly actions bump rewrites
+# `uses:` SHAs in five cron-only workflows (pbix-desktop, real-fabric, sempy,
+# spark-jvm, xmla), and #753 was red on this check alone for exactly that
+# reason. Re-running five heavy suites to re-prove unchanged orchestration is
+# not a cost the gate can ask every week, so `_pin_only` states precisely which
+# difference is accepted — and these cases pin the boundary from both sides.
+
+_PIN_BEFORE = (
+    "name: pin\n"
+    "on:\n"
+    "  workflow_dispatch:\n"
+    "\n"
+    "jobs:\n"
+    "  a:\n"
+    "    steps:\n"
+    "      - uses: actions/checkout@1111111 # v1.0.0\n"
+)
+_PIN_AFTER = _PIN_BEFORE.replace("actions/checkout@1111111 # v1.0.0",
+                                 "actions/checkout@2222222 # v2.0.0")
+
+
+def test_a_pin_bump_is_pin_only():
+    assert cwf._pin_only(_PIN_BEFORE, _PIN_AFTER)
+
+
+def test_identical_versions_are_not_a_pin_only_delta():
+    """The digests would have matched; saying 'pin-only' here would accept a
+    run that does not exist."""
+    assert not cwf._pin_only(_PIN_BEFORE, _PIN_BEFORE)
+
+
+def test_a_step_change_beside_a_pin_bump_is_not_pin_only():
+    body = _PIN_AFTER.replace("    steps:\n", "    timeout-minutes: 5\n    steps:\n")
+    assert not cwf._pin_only(_PIN_BEFORE, body)
+
+
+def test_a_trigger_change_beside_a_pin_bump_is_not_pin_only():
+    body = _PIN_AFTER.replace("workflow_dispatch:", "workflow_dispatch:\n  push:")
+    assert not cwf._pin_only(_PIN_BEFORE, body)
+
+
+def test_an_edited_comment_beside_a_pin_bump_is_not_pin_only():
+    """Prose on a line that is not a pin is an ordinary edit. Only the trailing
+    `# vX.Y.Z` ON a `uses:` line moves as part of the pin."""
+    body = _PIN_AFTER.replace("    steps:\n", "    steps:  # reordered\n")
+    assert not cwf._pin_only(_PIN_BEFORE, body)
+
+
+@pytest.mark.parametrize("line", [
+    "      - uses: someone-else/checkout@2222222 # v2.0.0",   # another action
+    "      - uses: actions/setup-python@2222222 # v2.0.0",    # another action
+    "      - uses: ./.github/actions/checkout",                # local, unpinned
+    "        uses: actions/checkout@2222222 # v2.0.0",         # moved in the tree
+])
+def test_replacing_the_action_is_not_pin_only(line):
+    """A `uses:` line is not a licence by itself: only the ref may move."""
+    body = _PIN_AFTER.replace("      - uses: actions/checkout@2222222 # v2.0.0", line)
+    assert body != _PIN_AFTER
+    assert not cwf._pin_only(_PIN_BEFORE, body)
+
+
+def test_a_pin_only_delta_is_accepted_and_says_so(run, monkeypatch, tmp_path, capsys):
+    """The acceptance is PRINTED. A relaxation that cannot be seen in the log is
+    indistinguishable from a check that stopped looking."""
+    (tmp_path / "pin.yml").write_text(_PIN_AFTER, encoding="utf-8")
+    monkeypatch.setattr(cwf, "WORKFLOWS", tmp_path)
+    run.runs = ('[{"createdAt":"2030-01-01T00:00:00Z","conclusion":"success",'
+                '"headSha":"pins"}]')
+    run.at_sha = {"pins": _PIN_BEFORE}
+    assert cwf.main() == 0
+    out = capsys.readouterr().out
+    assert "pin-only change" in out
+    assert "pin" in out and "third-party action pins" in out
+    assert "in its committed version" in out
+
+
+def test_a_pin_only_delta_is_still_fatal_when_the_diff_is_not_only_pins(
+        run, monkeypatch, tmp_path, capsys):
+    after = _PIN_AFTER.replace("    steps:\n", "    continue-on-error: true\n    steps:\n")
+    (tmp_path / "pin.yml").write_text(after, encoding="utf-8")
+    monkeypatch.setattr(cwf, "WORKFLOWS", tmp_path)
+    run.runs = ('[{"createdAt":"2030-01-01T00:00:00Z","conclusion":"success",'
+                '"headSha":"other"}]')
+    run.at_sha = {"other": _PIN_BEFORE}
+    assert cwf.main() == 1
+    out = capsys.readouterr().out
+    assert "this version has never run" in out
+    assert "pin-only change" not in out
