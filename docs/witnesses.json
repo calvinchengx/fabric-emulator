@@ -1023,7 +1023,8 @@
     "claim": "**T-SQL over TDS + Entra FedAuth**",
     "witnesses": [
       "ci:warehouse-tds",
-      "sdk:TestLogin7FedAuthCapture"
+      "sdk:TestLogin7FedAuthCapture",
+      "go:TestSpliceResetsAPooledSessionOnARealEngine"
     ]
   },
   "tenant-settings-get-v1-admin-tenantsettings": {
@@ -1534,6 +1535,7 @@
   },
   "_gated": {
     "go:TestRelayEnforcesRowLevelSecurity": "WAREHOUSE_MSSQL_DSN — needs a real SQL Server, so it skips on a laptop with no sidecar. Satisfied in CI by the `warehouse-tds` job, which runs a SQL Server service (.github/workflows/ci.yml).",
+    "go:TestSpliceResetsAPooledSessionOnARealEngine": "WAREHOUSE_MSSQL_DSN \u2014 needs a SQL Server reachable over TCP, so it skips on a laptop with no sidecar and on a named pipe, where the splice cannot connect. Satisfied in CI by the `build` job's ubuntu leg, which runs a SQL Server service (.github/workflows/ci.yml).",
     "go:TestSQLServerRestrictsTheProvisionedCaller": "WAREHOUSE_MSSQL_DSN — needs a real SQL Server, so it skips on a laptop with no sidecar. Satisfied in CI by the `warehouse-tds` job, which runs a SQL Server service (.github/workflows/ci.yml).",
     "go:TestMirrorSnapshotsBaseTables": "WAREHOUSE_MSSQL_DSN — needs a real SQL Server, so it skips on a laptop with no sidecar. Satisfied in CI by the `build` job, which runs a SQL Server service on ubuntu and windows (.github/workflows/ci.yml).",
     "go:TestPipelineSQLActivitiesE2E": "WAREHOUSE_MSSQL_DSN — needs a real SQL Server, so it skips on a laptop with no sidecar. Satisfied in CI by the `build` job, which runs a SQL Server service on ubuntu and windows (.github/workflows/ci.yml).",

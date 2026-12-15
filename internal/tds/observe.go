@@ -100,6 +100,14 @@ type sessionObserver struct {
 	pending  []tsql.Flow
 }
 
+// reset forgets the open transaction when the request carried a full reset: the
+// engine rolled it back before running the request, so none of it happened.
+func (s *sessionObserver) reset(status byte) {
+	if status&statusReset != 0 {
+		s.inTx, s.pending = false, nil
+	}
+}
+
 // after is called with each request the backend answered, and the answer.
 func (s *sessionObserver) after(typ byte, payload, response []byte) {
 	if s.obs == nil || s.database == "" {

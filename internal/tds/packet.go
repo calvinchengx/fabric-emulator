@@ -34,6 +34,12 @@ const (
 const (
 	statusNormal byte = 0x00
 	statusEOM    byte = 0x01 // last packet of a message
+	// A client asks for its session to be reset before a request runs by
+	// setting one of these on the request's first packet: what a connection
+	// pool does when it hands a connection to its next user. The second form
+	// keeps the open transaction.
+	statusReset         byte = 0x08
+	statusResetKeepTran byte = 0x10
 )
 
 // headerLen is the fixed TDS packet header size.
@@ -169,7 +175,8 @@ func ReadPacket(r io.Reader) (*Packet, error) {
 // client.go and splice.go have no other — so the ceiling resolved here is the
 // ceiling the whole listener gets.
 func ReadMessage(r io.Reader) (typ byte, data []byte, err error) {
-	return readMessageBounded(r, maxMessageBytes.Load())
+	typ, _, data, err = readMessageBounded(r, maxMessageBytes.Load())
+	return typ, data, err
 }
 
 // readMessageBounded is ReadMessage with the ceiling as an argument, which is
@@ -180,28 +187,29 @@ func ReadMessage(r io.Reader) (typ byte, data []byte, err error) {
 // accumulated length against it, are held statically instead — by the
 // `unbounded-frame-accumulation` kind in scripts/check_perf_regressions.py,
 // which reads THIS function rather than its caller for the comparison.
-func readMessageBounded(r io.Reader, limit int64) (typ byte, data []byte, err error) {
+// status is the first packet's, which is where a reset is asked for.
+func readMessageBounded(r io.Reader, limit int64) (typ, status byte, data []byte, err error) {
 	for {
 		p, err := ReadPacket(r)
 		if err != nil {
-			return 0, nil, err
+			return 0, 0, nil, err
 		}
 		if typ == 0 {
-			typ = p.Type
+			typ, status = p.Type, p.Status
 		}
 		// Checked BEFORE the append that would cross it, so the worst case held
 		// in memory is the ceiling plus the one packet that tripped it — not the
 		// ceiling plus however much more the peer had queued. The bound is
 		// inclusive: a message of exactly max bytes is a message, not a refusal.
 		if total := int64(len(data)) + int64(len(p.Data)); total > limit {
-			return 0, nil, fmt.Errorf(
+			return 0, 0, nil, fmt.Errorf(
 				"tds: message exceeds MaxMessageBytes=%d (%d bytes accumulated "+
 					"with no EOM packet); raise or remove the bound with "+
 					"FABRIC_MAX_TDS_MESSAGE_BYTES (0 disables it)", limit, total)
 		}
 		data = append(data, p.Data...)
 		if p.EOM() {
-			return typ, data, nil
+			return typ, status, data, nil
 		}
 	}
 }
@@ -209,9 +217,13 @@ func readMessageBounded(r io.Reader, limit int64) (typ byte, data []byte, err er
 // WriteMessage writes data as one TDS message of the given type, splitting into
 // packets at the default packet size and marking the final packet EOM.
 func WriteMessage(w io.Writer, typ byte, data []byte) error {
+	return writeMessageStatus(w, typ, 0, data)
+}
+
+// writeMessageStatus is WriteMessage with extra status bits on the first packet.
+func writeMessageStatus(w io.Writer, typ, status byte, data []byte) error {
 	first := true
 	for first || len(data) > 0 {
-		first = false
 		chunk := data
 		last := true
 		if len(chunk) > maxPacketData {
@@ -223,6 +235,10 @@ func WriteMessage(w io.Writer, typ byte, data []byte) error {
 		h[0] = typ
 		if last {
 			h[1] = statusEOM
+		}
+		if first {
+			h[1] |= status
+			first = false
 		}
 		binary.BigEndian.PutUint16(h[2:4], uint16(headerLen+len(chunk)))
 		h[6] = 1 // PacketID (single-message counter; 1 is fine here)
