@@ -147,6 +147,22 @@ updates:
       # LIFT THIS when mlflow's `requires_dist` admits cryptography 51.
       - dependency-name: cryptography
         update-types: ['version-update:semver-major']
+      # pysail 0.7.2, 0.7.3 and 0.8.0 return a WRONG count() (docs/67 §4).
+      # VERSIONS, NOT A CEILING, so the next release still arrives as a pull
+      # request and e2e/sail judges it. Without this entry the grouped bump
+      # proposed 0.7.3 (#748) over the hold written in pyproject.toml, which
+      # Dependabot does not read.
+      #
+      # LIFT THIS when scripts/probe_sail_count.py exits 0 on a newer release
+      # and that release is pinned; then these three are below the pin.
+      - dependency-name: pysail
+        versions: ['0.7.2', '0.7.3', '0.8.0']
+      # The client must never lead the server, and it moves BY HAND with pysail
+      # (the `spark-client` group in pyproject.toml). Patches still flow.
+      #
+      # LIFT THIS with the pysail entry above: both numbers move in one change.
+      - dependency-name: pyspark-client
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
       # mlflow 3.15.1 `requires_dist`: `pandas<3`.
       # Our main dependencies already say `pandas>=2,<3`; the `<4` in the
       # great-expectations group and the range in sail-delta are what let uv
