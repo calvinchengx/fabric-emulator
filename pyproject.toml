@@ -211,6 +211,10 @@ sail = [
     # which is how a silently wrong aggregate should be found -- but not by
     # them. The hold is until upstream fixes it; e2e/sail/driver.py asserts
     # count() == the rows so the next bump cannot bring it back quietly.
+    #
+    # STILL WRONG in 0.7.3 and 0.8.0 (measured 2026-12-16, docs/67 §4): 4 where
+    # the frame has 88. `scripts/probe_sail_count.py` reproduces it without
+    # docker; run it against a new release before moving this number.
     "pysail==0.7.1",
     { include-group = "spark-client" },
 ]

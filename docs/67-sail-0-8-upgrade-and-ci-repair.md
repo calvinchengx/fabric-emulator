@@ -247,3 +247,48 @@ Land the CI repair first. It is four small, independent fixes with their own
 evidence, and it takes `main` from "green today" to "green and unable to be
 surprised by the next actions bump". Then run the Sail upgrade against a green
 baseline, so the only red in the next week is the engine's.
+
+## 4. Result, 2026-12-16: the upgrade stops at step 2
+
+`pysail 0.8.0` returns the same wrong `count()` that held 0.7.2. The pins stay at
+`pysail 0.7.1` / `pyspark-client 4.2.0`. Steps 3 to 7 were not run.
+
+| Step | Run | Result |
+|---|---|---|
+| 0 | `e2e/sail` on 0.7.1 + 4.2.0 | passes, `count() == collect() == 88` |
+| 1 | pins to 0.8.0 + 4.3.0, five lockfiles | resolves (the table in §2.2 says nine; five carry these packages) |
+| 2 | `e2e/sail` on 0.8.0 + 4.3.0 | **fails**: `count() said 4, the frame has 88 rows` |
+
+`scripts/probe_sail_count.py` reproduces it with no docker and no emulator:
+
+| pysail | client | control | minimal (3 rows) | consumer (88 rows) |
+|---|---|---|---|---|
+| 0.7.1 | 4.2.0 | 3 | 3 | 88 |
+| 0.7.2 | 4.2.0 | 3 | **1** | **4** |
+| 0.7.3 | 4.2.0 | 3 | **1** | **4** |
+| 0.8.0 | 4.3.0 | 3 | **1** | **4** |
+
+The smallest shape found:
+
+```sql
+WITH cal AS (SELECT * FROM VALUES (1),(2),(3) AS c(day)),
+     r   AS (SELECT * FROM VALUES ('a',1),('a',2) AS r(k,q)),
+     x   AS (SELECT day, k FROM cal CROSS JOIN (SELECT DISTINCT k FROM r)),
+     e   AS (SELECT day, k, 1 AS m FROM x GROUP BY day, k)
+SELECT count(*) FROM e JOIN r ON e.k = r.k AND e.m = r.q   -- 1; the join has 3 rows
+```
+
+`EXPLAIN` on 0.8.0, for the consumer shape, plans the last inner join as
+`HashJoinExec: join_type=RightSemi` with `projection=[]`, so the count is the 4
+matched `rates` rows rather than the 88 matches. A semi join is only that inner
+join's equal if the other side is unique on the join keys, and it is not. That
+the `DISTINCT`'s uniqueness on `k` survives the cross join is a reading of the
+plan shape, not something measured in the source.
+
+Dependabot is now told to skip 0.7.2, 0.7.3 and 0.8.0 of `pysail`, and minor
+and major bumps of `pyspark-client`. A later release still arrives as a pull
+request.
+
+**To do, and it needs a person:** report this to `lakehq/sail` with the SQL
+above. A search of its issues for wrong counts found no existing report.
+

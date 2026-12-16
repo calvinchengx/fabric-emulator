@@ -408,6 +408,7 @@ being false:
 | `scripts/fetch_spark_jars.sh` | fetches Spark jars for the JVM image |
 | `scripts/fetch_connect_client_jars.py` | fetches the Spark Connect client jars |
 | `scripts/probe_sail_merge_premise.py` | a one-off probe of a Sail behaviour |
+| `scripts/probe_sail_count.py` | a reproducer to run against a new pysail release; the gate is `e2e/sail` |
 | `scripts/spark_check.py` | a developer convenience against a running engine |
 | `scripts/vendor_adf_pipeline_schema.py` | re-vendors ADF's pipeline schema |
 | `scripts/vendor_fabric_activity_types.py` | re-vendors Microsoft's activity-type table |
