@@ -7,7 +7,7 @@
 # linux/arm — no arm64, so on Apple Silicon it runs under qemu and pwsh
 # segfaults during module install. The tarball ships x64 AND arm64, so this
 # image builds natively on a developer Mac and on the amd64 CI runner alike.
-FROM mirror.gcr.io/library/debian:12-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
+FROM mirror.gcr.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ARG TARGETARCH
 ARG PS_VERSION=7.4.18
