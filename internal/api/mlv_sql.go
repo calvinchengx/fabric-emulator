@@ -1,0 +1,166 @@
+package api
+
+// The SQL front door onto the materialized lake view model (mlv.go), for a
+// Livy `sql` statement run through the native agent.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/calvinchengx/fabric-emulator/internal/auth"
+	"github.com/calvinchengx/fabric-emulator/internal/store"
+)
+
+// mlvDependsOnProperty declares a view's sources inside its own DDL. It is a
+// table property so that the statement stays one real Fabric accepts.
+const mlvDependsOnProperty = "fabric-emulator.dependsOn"
+
+// mlvSQL runs code when it is a materialized lake view statement. handled is
+// false for everything else, which the caller sends to the engine.
+func (a *API) mlvSQL(session, wid, lid string, p *auth.Principal, kind, code string) (out map[string]any, handled bool) {
+	if kind != "sql" {
+		return nil, false
+	}
+	st, err := parseMLVStatement(code)
+	if err != nil {
+		return sqlError("ParseException", err), true
+	}
+	if st == nil {
+		return nil, false
+	}
+	var existing *store.MaterializedLakeView
+	if st.lakehouse == "" || a.isLakehouse(wid, lid, st) {
+		if v, err := a.Store.GetMaterializedLakeView(lid, st.name); err == nil {
+			existing = v
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return sqlError("InternalError", err), true
+		}
+	} else if st.verb != mlvShowProperties {
+		return sqlError("AnalysisException", errors.New(
+			"the emulator defines a view only in the session's own lakehouse")), true
+	}
+
+	if st.verb == mlvShowProperties {
+		if existing == nil {
+			return nil, false // an ordinary table's properties are the engine's
+		}
+		return mlvPropertiesResult(existing, st.propertyKey), true
+	}
+
+	// A Viewer may run a query; defining or recomputing a view writes.
+	role, err := a.Store.RoleOf(wid, p.ID)
+	if err != nil {
+		return sqlError("InternalError", err), true
+	}
+	if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
+		return sqlError("AccessControlException", fmt.Errorf(
+			"the caller requires at least the %s role on the workspace", store.RoleContributor)), true
+	}
+	if existing == nil && st.verb != mlvCreate {
+		return sqlError("AnalysisException",
+			fmt.Errorf("materialized lake view %q was not found", st.name)), true
+	}
+
+	switch st.verb {
+	case mlvDrop:
+		// The definition only, as the REST delete does: the rows stay.
+		err = a.Store.DeleteMaterializedLakeView(lid, st.name)
+	case mlvRefresh:
+		err = a.RefreshMaterializedLakeView(existing)
+	case mlvCreate:
+		if existing != nil && st.ifNotExists {
+			return sqlOK(), true
+		}
+		if existing != nil && !st.orReplace {
+			return sqlError("AnalysisException", store.ErrDuplicateMLV), true
+		}
+		err = a.createMLVFromSQL(wid, lid, st, existing)
+	}
+	if err != nil {
+		return sqlError("MaterializedLakeViewError", err), true
+	}
+	// The statement wrote or replaced a table this session's catalog must see.
+	a.registerLakehouseTables(session, wid, lid)
+	return sqlOK(), true
+}
+
+// isLakehouse reports whether the statement's qualifiers name the session's own
+// workspace and lakehouse, by display name or id.
+func (a *API) isLakehouse(wid, lid string, st *mlvStatement) bool {
+	it, err := a.Store.GetItem(wid, lid)
+	if err != nil || (!strings.EqualFold(st.lakehouse, it.DisplayName) && !strings.EqualFold(st.lakehouse, lid)) {
+		return false
+	}
+	if st.workspace == "" {
+		return true
+	}
+	ws, err := a.Store.GetWorkspace(wid)
+	return err == nil && (strings.EqualFold(st.workspace, ws.DisplayName) || strings.EqualFold(st.workspace, wid))
+}
+
+// createMLVFromSQL materialises first and stores second, so a statement that
+// fails leaves no new view and does not disturb the one it meant to replace.
+func (a *API) createMLVFromSQL(wid, lid string, st *mlvStatement, existing *store.MaterializedLakeView) error {
+	v := &store.MaterializedLakeView{
+		ID: store.NewID(), WorkspaceID: wid, LakehouseID: lid, Name: st.name, Query: st.query,
+		Constraints: st.constraints, PartitionedBy: st.partitionedBy,
+		Comment: st.comment, Properties: st.properties,
+	}
+	for _, dep := range strings.Split(st.properties[mlvDependsOnProperty], ",") {
+		if dep = strings.TrimSpace(dep); dep != "" {
+			v.DependsOn = append(v.DependsOn, strings.ToLower(dep))
+		}
+	}
+	if existing != nil {
+		v.ID = existing.ID
+	}
+	versions, err := a.materialiseMLV(v)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		err = a.Store.ReplaceMaterializedLakeView(v)
+	} else {
+		err = a.Store.CreateMaterializedLakeView(v)
+	}
+	if err != nil {
+		return err
+	}
+	return a.Store.RecordMaterializedLakeViewRefresh(lid, v.Name, "Succeeded", "", versions)
+}
+
+func sqlOK() map[string]any {
+	return map[string]any{"status": "ok", "execution_count": 0, "data": map[string]any{}}
+}
+
+func sqlError(name string, err error) map[string]any {
+	return map[string]any{"status": "error", "ename": name, "evalue": err.Error(), "traceback": []string{}}
+}
+
+// mlvPropertiesResult is SHOW TBLPROPERTIES in the shape the agent returns a
+// Spark result set.
+func mlvPropertiesResult(v *store.MaterializedLakeView, key string) map[string]any {
+	keys := make([]string, 0, len(v.Properties))
+	for k := range v.Properties {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if key != "" {
+		keys = slices.DeleteFunc(keys, func(k string) bool { return k != key })
+	}
+	rows := [][]any{}
+	for _, k := range keys {
+		rows = append(rows, []any{k, v.Properties[k]})
+	}
+	field := func(name string) map[string]any {
+		return map[string]any{"name": name, "type": "string", "nullable": false, "metadata": map[string]any{}}
+	}
+	return map[string]any{"status": "ok", "execution_count": 0, "data": map[string]any{
+		"application/json": map[string]any{
+			"schema": map[string]any{"type": "struct", "fields": []any{field("key"), field("value")}},
+			"data":   rows,
+		}}}
+}

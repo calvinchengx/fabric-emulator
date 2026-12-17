@@ -139,7 +139,7 @@ func (a *API) livyNative(w http.ResponseWriter, r *http.Request, p *auth.Princip
 	case len(parts) == 2 && parts[0] == "sessions" && r.Method == http.MethodDelete:
 		a.deleteLivySession(w, parts[1], m)
 	case len(parts) == 3 && parts[0] == "sessions" && parts[2] == "statements" && r.Method == http.MethodPost:
-		a.submitLivyStatement(w, r, parts[1], m)
+		a.submitLivyStatement(w, r, parts[1], m, p)
 	case len(parts) == 4 && parts[0] == "sessions" && parts[2] == "statements" && r.Method == http.MethodGet:
 		a.getLivyStatement(w, parts[1], parts[3], m)
 	case len(parts) == 1 && parts[0] == "batches" && r.Method == http.MethodPost:
@@ -236,7 +236,7 @@ func (a *API) deleteLivySession(w http.ResponseWriter, id string, m *livyManager
 	writeJSON(w, http.StatusOK, map[string]any{"msg": "deleted"})
 }
 
-func (a *API) submitLivyStatement(w http.ResponseWriter, r *http.Request, id string, m *livyManager) {
+func (a *API) submitLivyStatement(w http.ResponseWriter, r *http.Request, id string, m *livyManager, p *auth.Principal) {
 	s, ok := a.lookupSession(w, id, m)
 	if !ok {
 		return
@@ -270,10 +270,14 @@ func (a *API) submitLivyStatement(w http.ResponseWriter, r *http.Request, id str
 	if roles, err := a.Store.EvaluatableRoles(s.Item); err == nil && len(roles) > 0 {
 		payload["workspace"], payload["item"] = s.Workspace, s.Item
 	}
-	out, err := a.agentPost("/statements", payload)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "SparkAgentError", err.Error())
-		return
+	// Fabric's materialized lake view DDL is not SQL the engine knows.
+	out, handled := a.mlvSQL(strconv.Itoa(s.ID), s.Workspace, s.Item, p, kind, body.Code)
+	if !handled {
+		var err error
+		if out, err = a.agentPost("/statements", payload); err != nil {
+			writeErr(w, http.StatusBadGateway, "SparkAgentError", err.Error())
+			return
+		}
 	}
 	m.mu.Lock()
 	st := &livyStatement{ID: len(s.statements), State: "available", Output: out}
