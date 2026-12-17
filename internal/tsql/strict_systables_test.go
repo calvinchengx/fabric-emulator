@@ -2,6 +2,7 @@ package tsql
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -28,6 +29,10 @@ func TestCheckStrictSystemAndUserTables(t *testing.T) {
 		"view":                 "create view dbo.v as select * from sys.tables s join dbo.t t on 1 = 1",
 		"create or alter view": "create or alter view dbo.v as select * from sys.tables s join dbo.t t on 1 = 1",
 		"after a statement":    "use [wh]; select * from sys.tables s join dbo.t t on 1 = 1",
+		"delete from alias":    "delete from a from dbo.t a join sys.tables s on s.name = a.n",
+		"delete top":           "delete top (1) from dbo.t where n in (select name from sys.tables)",
+		"omitted schema":       "select * from wh..t join sys.tables s on 1 = 1",
+		"catalog, no schema":   "select * from dbo.t join master..sys.objects o on 1 = 1",
 		"dbt's EXEC":           "/* {\"app\": \"dbt\"} */ USE [wh]; EXEC('create table dbo.c as select name from sys.columns');",
 	}
 	for name, sql := range refused {
@@ -62,6 +67,10 @@ func TestCheckStrictSystemAndUserTables(t *testing.T) {
 		"exec of a variable":     "exec(@sql)",
 		"exec unreadable inner":  "exec('select [')",
 		"nested exec":            "exec('exec(''select * from sys.tables join dbo.t on 1 = 1'')')",
+		"delete from temp alias": "delete from a from #t a join sys.tables s on 1 = 1",
+		"delete top temp alias":  "delete top (1) from a from #t a join sys.tables s on 1 = 1",
+		"tempdb temp table":      "select * from tempdb..#t t join sys.tables s on s.name = t.n",
+		"bracketed tempdb temp":  "select * from [tempdb]..[#t] join sys.tables s on 1 = 1",
 		"empty":                  ";",
 	}
 	for name, sql := range allowed {
@@ -69,5 +78,32 @@ func TestCheckStrictSystemAndUserTables(t *testing.T) {
 		if err := CheckStrict(sql); errors.As(err, &ue) && ue.Feature == "system-user-tables" {
 			t.Errorf("%s: CheckStrict(%q) = %v, want it allowed", name, sql, err)
 		}
+	}
+}
+
+// `db..table` omits the schema. The name is still three parts, so the object is
+// read as the table and not the database.
+func TestScanNamePartsOmittedSchema(t *testing.T) {
+	for sql, want := range map[string]string{
+		"wh..t":   "wh||t",
+		"srv...t": "srv|||t",
+		"a.b.c":   "a|b|c",
+		"a.":      "a",
+		"a..":     "a",
+		"a.(":     "a",
+	} {
+		toks, err := Tokenize(sql)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		parts, _, ok := scanNameParts(significant(toks), 0)
+		if got := strings.Join(parts, "|"); !ok || got != want {
+			t.Errorf("scanNameParts(%q) = %q, %v, want %q", sql, got, ok, want)
+		}
+	}
+	flows := DataFlows("insert into wh..t select n from lake..src")
+	if len(flows) != 1 || strings.Join(flows[0].Target, "|") != "wh||t" ||
+		len(flows[0].Sources) != 1 || strings.Join(flows[0].Sources[0], "|") != "lake||src" {
+		t.Errorf("flows = %+v", flows)
 	}
 }

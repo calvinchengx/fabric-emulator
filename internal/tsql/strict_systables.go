@@ -151,6 +151,17 @@ func tablesTouched(stmt []Token) (system, user bool) {
 		}
 	}
 
+	// The FROM of DELETE [TOP (n)] FROM x names the target, which may be an
+	// alias of a table in a second FROM. classify resolves it below.
+	targetFrom := -1
+	for i := range stmt {
+		if wordIs(stmt[i], "delete") {
+			if j := skipTop(stmt, i+1); j < len(stmt) && wordIs(stmt[j], "from") {
+				targetFrom = j
+			}
+		}
+	}
+
 	// FROM inside a function call — TRIM(' ' FROM name) — names a column, so a
 	// FROM counts only at the top or inside parentheses that hold a SELECT.
 	query := []bool{true}
@@ -166,7 +177,7 @@ func tablesTouched(stmt []Token) (system, user bool) {
 		}
 		source := wordIs(t, "from") || wordIs(t, "join") ||
 			(wordIs(t, "using") && wordIs(stmt[0], "merge"))
-		if !source || !query[len(query)-1] || (i > 0 && wordIs(stmt[i-1], "distinct")) {
+		if !source || i == targetFrom || !query[len(query)-1] || (i > 0 && wordIs(stmt[i-1], "distinct")) {
 			continue
 		}
 		// One name, or a comma-separated list of them.

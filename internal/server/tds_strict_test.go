@@ -202,4 +202,21 @@ func TestWarehouseStrictModeRefusesSystemAndUserTablesOverRealTDS(t *testing.T) 
 			"select count(*) from base").Scan(&n); err != nil {
 		t.Fatalf("strict ON: a catalog-only query was refused: %v", err)
 	}
+
+	// A temp table counts as neither side, in the two spellings that once read
+	// as a user table. Both run on the engine, on one session.
+	conn, err := on.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, q := range []string{
+		"create table #strict_tmp (name varchar(128))",
+		"delete from a from #strict_tmp a join sys.tables t on t.name = a.name collate database_default",
+		"select count(*) from tempdb..#strict_tmp s join sys.tables t on t.name = s.name collate database_default",
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("strict ON: %s: %v", q, err)
+		}
+	}
 }
