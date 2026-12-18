@@ -298,7 +298,7 @@ func (a *API) hcStatement(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	// packing model (up to 5 REPLs sharing one Spark session, isolated) made
 	// real. Statements are computed by real Spark; no external Livy server.
 	if a.livyAgent != nil {
-		a.hcStatementNative(w, r, repl)
+		a.hcStatementNative(w, r, repl, p)
 		return
 	}
 	if a.livy == nil {
@@ -329,7 +329,7 @@ func (a *API) hcStatement(w http.ResponseWriter, r *http.Request, p *auth.Princi
 
 // hcStatementNative runs (POST) or reads (GET) a statement in the REPL's agent
 // namespace — real Spark, one namespace per REPL for isolation.
-func (a *API) hcStatementNative(w http.ResponseWriter, r *http.Request, repl *hcRepl) {
+func (a *API) hcStatementNative(w http.ResponseWriter, r *http.Request, repl *hcRepl, p *auth.Principal) {
 	m := a.hcMgr()
 	if r.Method == http.MethodPost {
 		// Register the lakehouse's Delta tables in this REPL's Spark catalog,
@@ -364,11 +364,14 @@ func (a *API) hcStatementNative(w http.ResponseWriter, r *http.Request, repl *hc
 		if kind == "" {
 			kind = repl.kind
 		}
-		out, err := a.agentPost("/statements", map[string]any{
-			"session": repl.replID, "code": body.Code, "kind": kind})
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, "SparkAgentError", err.Error())
-			return
+		out, handled := a.mlvSQL(repl.replID, repl.workspaceID, repl.lakehouseID, p, kind, body.Code)
+		if !handled {
+			var err error
+			if out, err = a.agentPost("/statements", map[string]any{
+				"session": repl.replID, "code": body.Code, "kind": kind}); err != nil {
+				writeErr(w, http.StatusBadGateway, "SparkAgentError", err.Error())
+				return
+			}
 		}
 		m.mu.Lock()
 		st := &livyStatement{ID: len(repl.statements), State: "available", Output: out}

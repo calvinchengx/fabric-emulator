@@ -553,4 +553,59 @@ got = {row["region"]: row["n"] for row in mlv_rows}
 assert got == {"eu": 1, "us": 1}, got
 print(f"materialized lake view: {len(versions)} Delta commit(s) on OneLake, rows={got}")
 
+# ---------------------------------- materialized lake view DDL over Livy `sql`
+#
+# The other front door: Fabric's own statement, sent the way dbt sends it. The
+# agent's Spark cannot read it, so a result here is the emulator's doing, and
+# the rows are read back by a Delta reader that knows nothing about views. The
+# constraints are the part only an engine can witness: DROP must remove the
+# failing rows, and FAIL must stop the write.
+step("materialized lake view: Spark SQL DDL over a Livy session")
+livy = f"{FABRIC}/v1/workspaces/{ws['id']}/lakehouses/{lake_id}/livyapi/versions/2023-12-01/sessions"
+session = post_json_verbose(livy, {"kind": "sql"}, fabric_token)
+
+
+def livy_sql(code):
+    st = post_json_verbose(f"{livy}/{session['id']}/statements", {"code": code}, fabric_token)
+    return st["output"]
+
+
+def mlv_table(name):
+    return spark.read.format("delta").load(
+        f"az://sailws/lake.Lakehouse/Tables/gold/{name}").collect()
+
+
+out = livy_sql("""
+CREATE OR REPLACE MATERIALIZED LAKE VIEW gold.non_signups
+(
+  CONSTRAINT in_the_us CHECK (region = 'us') ON MISMATCH DROP
+)
+PARTITIONED BY (region)
+TBLPROPERTIES ('fabric-emulator.dependsOn' = 'mlv_src', 'dbt.definition_hash' = 'abc')
+AS
+SELECT id, kind, region FROM mlv_src
+""")
+assert out["status"] == "ok", out
+got = sorted((r["id"], r["region"]) for r in mlv_table("non_signups"))
+assert got == [(2, "us"), (3, "us")], got
+
+props = livy_sql("SHOW TBLPROPERTIES gold.non_signups ('dbt.definition_hash')")
+assert props["data"]["application/json"]["data"] == [["dbt.definition_hash", "abc"]], props
+
+# The view is a table of the session that made it.
+out = livy_sql("SELECT count(*) AS n FROM gold.non_signups")
+assert out["data"]["application/json"]["data"] == [[2]], out
+
+out = livy_sql("CREATE MATERIALIZED LAKE VIEW gold.refused "
+               "(CONSTRAINT in_the_us CHECK (region = 'us')) "
+               "AS SELECT id, region FROM mlv_src")
+assert out["status"] == "error" and "in_the_us" in out["evalue"], out
+assert not delta_log_versions("gold/refused"), "a FAIL constraint let the table be written"
+
+before = len(delta_log_versions("gold/non_signups"))
+out = livy_sql("REFRESH MATERIALIZED LAKE VIEW gold.non_signups FULL")
+assert out["status"] == "ok", out
+assert len(delta_log_versions("gold/non_signups")) > before, "REFRESH committed nothing"
+print(f"materialized lake view DDL: rows={got}, FAIL refused, REFRESH committed")
+
 print("PASS: sail e2e")
