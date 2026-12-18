@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/calvinchengx/fabric-emulator/internal/store"
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/parquet-go/parquet-go"
 	"math/big"
 	"strconv"
@@ -109,10 +110,16 @@ func readSQLTable(ctx context.Context, db *sql.DB, name string) (*Table, []colTy
 	// the scan loop's own []byte handling depends on knowing which columns are
 	// binary.
 	kinds := make([]colType, len(cols))
+	// A uniqueidentifier arrives as its 16 raw bytes in SQL Server's
+	// mixed-endian order. It mirrors as a Delta string, so it has to be decoded
+	// here: stringifying the bytes as they are writes a value no reader can use,
+	// and Spark fails on any query that touches the column.
+	guid := make([]bool, len(cols))
 	ctypes, cterr := rows.ColumnTypes()
 	for i := range kinds {
 		if cterr == nil && i < len(ctypes) {
 			kinds[i] = typeFromSQL(ctypes[i])
+			guid[i] = strings.EqualFold(ctypes[i].DatabaseTypeName(), "UNIQUEIDENTIFIER")
 		}
 	}
 	for rows.Next() {
@@ -125,6 +132,14 @@ func readSQLTable(ctx context.Context, db *sql.DB, name string) (*Table, []colTy
 			return nil, nil, err
 		}
 		for i, v := range vals {
+			if bs, ok := v.([]byte); ok && guid[i] {
+				var id mssql.UniqueIdentifier
+				if err := id.Scan(bs); err != nil {
+					return nil, nil, fmt.Errorf("column %q: %w", cols[i], err)
+				}
+				vals[i] = id.String()
+				continue
+			}
 			if bs, ok := v.([]byte); ok && kinds[i].kind != kindBinary {
 				// Bytes are text only when the COLUMN is text. A varbinary
 				// stringified here would be mirrored as a Delta string, which
