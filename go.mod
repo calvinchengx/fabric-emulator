@@ -7,7 +7,7 @@ require (
 	github.com/calvinchengx/sqlglot-go v0.9.0
 	github.com/jmespath-community/go-jmespath v1.1.1
 	github.com/microsoft/go-mssqldb v1.12.0
-	github.com/parquet-go/parquet-go v0.33.0
+	github.com/parquet-go/parquet-go v0.33.1
 	github.com/segmentio/kafka-go v0.4.51
 	modernc.org/sqlite v1.64.0
 )
@@ -33,7 +33,7 @@ require (
 	github.com/parquet-go/bitpack v1.1.1 // indirect
 	github.com/parquet-go/jsonlite v1.5.7 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
-	github.com/pierrec/lz4/v4 v4.1.33 // indirect
+	github.com/pierrec/lz4/v4 v4.1.35 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
