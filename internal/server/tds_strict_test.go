@@ -209,7 +209,7 @@ func TestWarehouseStrictModeRefusesSystemAndUserTablesOverRealTDS(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	for _, q := range []string{
 		"create table #strict_tmp (name varchar(128))",
 		"delete from a from #strict_tmp a join sys.tables t on t.name = a.name collate database_default",
