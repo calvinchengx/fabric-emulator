@@ -47,10 +47,29 @@ func TestReplaceMaterializedLakeView(t *testing.T) {
 		!reflect.DeepEqual(got.Constraints, next.Constraints) || !reflect.DeepEqual(got.PartitionedBy, next.PartitionedBy) {
 		t.Fatalf("got %+v", got)
 	}
+	if err := s.CreateMaterializedLakeView(&MaterializedLakeView{
+		WorkspaceID: ws.ID, LakehouseID: lh.ID, Name: "s.taken", Query: "select 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameMaterializedLakeView(lh.ID, "s.v", "s.taken"); !errors.Is(err, ErrDuplicateMLV) {
+		t.Fatalf("renaming onto a view = %v", err)
+	}
+	if err := s.RenameMaterializedLakeView(lh.ID, "s.none", "s.w"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("renaming a view that is not there = %v", err)
+	}
+	if err := s.RenameMaterializedLakeView(lh.ID, "s.v", "s.w"); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.GetMaterializedLakeView(lh.ID, "s.w"); err != nil || moved.ID != v.ID {
+		t.Fatalf("renamed = %+v, %v", moved, err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ReplaceMaterializedLakeView(&next); err == nil {
 		t.Fatal("a closed store replaced a view")
+	}
+	if err := s.RenameMaterializedLakeView(lh.ID, "s.w", "s.x"); err == nil {
+		t.Fatal("a closed store renamed a view")
 	}
 }

@@ -608,4 +608,17 @@ assert out["status"] == "ok", out
 assert len(delta_log_versions("gold/non_signups")) > before, "REFRESH committed nothing"
 print(f"materialized lake view DDL: rows={got}, FAIL refused, REFRESH committed")
 
+# RENAME moves the table, which only a reader of OneLake can see.
+out = livy_sql("ALTER MATERIALIZED LAKE VIEW gold.non_signups RENAME TO us_rows")
+assert out["status"] == "ok", out
+got = sorted((r["id"], r["region"]) for r in mlv_table("us_rows"))
+assert got == [(2, "us"), (3, "us")], got
+assert not delta_log_versions("gold/non_signups"), "the old table is still there"
+out = livy_sql("SELECT count(*) AS n FROM gold.us_rows")
+assert out["data"]["application/json"]["data"] == [[2]], out
+assert livy_sql("SELECT * FROM gold.non_signups")["status"] == "error"
+out = livy_sql("REFRESH MATERIALIZED LAKE VIEW gold.us_rows FULL")
+assert out["status"] == "ok", out
+print("materialized lake view RENAME: table moved, old name gone, REFRESH committed")
+
 print("PASS: sail e2e")

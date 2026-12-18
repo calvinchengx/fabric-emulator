@@ -134,6 +134,19 @@ WHERE lakehouse_id = ? AND name = ?`, v.Query, string(deps), v.definition(), v.L
 	return oneRow(res)
 }
 
+// RenameMaterializedLakeView changes a view's name, keeping everything else.
+func (s *Store) RenameMaterializedLakeView(lakehouseID, name, to string) error {
+	res, err := s.db.Exec(`
+UPDATE materialized_lake_views SET name = ? WHERE lakehouse_id = ? AND name = ?`, to, lakehouseID, name)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrDuplicateMLV
+		}
+		return err
+	}
+	return oneRow(res)
+}
+
 // GetMaterializedLakeView fetches one view by name, scoped to its lakehouse.
 func (s *Store) GetMaterializedLakeView(lakehouseID, name string) (*MaterializedLakeView, error) {
 	return scanMLV(s.db.QueryRow(`SELECT `+mlvCols+`
