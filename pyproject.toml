@@ -81,7 +81,7 @@ lint = [
     #
     # LIFT THIS when those 51 are fixed; then relax to `>=0.0.91,<0.1` and let
     # the grouped bump carry it again.
-    "ty==0.0.91",
+    "ty==1.4.0",
 ]
 adls-sdk = [
     "azure-storage-blob>=12.24,<13",
@@ -191,7 +191,7 @@ spark-client = [
     # which client the shipped Sail server was built against, not a dependency
     # kept current: it moves when pysail does, or not at all. The same class as
     # `apache/spark` in .github/dependabot.yml.
-    "pyspark-client==4.2.0",
+    "pyspark-client==4.2.1",
 ]
 sail = [
     # PERMANENT HOLD, for the reason written out above: the server version and
@@ -270,7 +270,7 @@ spark-agent-dbt = [
     # the same condition the dependabot hold already names. At that point the
     # conflict declaration goes too, and there is nothing left for an exact pin
     # to hold still.
-    "dbt-databricks==1.12.8",
+    "dbt-databricks==1.13.1",
     # The engine, in the AGENT image. Fabric starts a Spark session per notebook
     # and shares one only within a single-user boundary, so the agent needs to
     # be able to start an engine per user rather than route every caller through
