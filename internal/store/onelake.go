@@ -150,6 +150,11 @@ func (s *Store) AppendOneLakePath(itemID, relPath string, position int64, data [
 	return int64(len(content)), nil
 }
 
+// inSubtree matches a path and everything below it, taking one argument three
+// times. It compares bytes: LIKE would read `_` and `%` as wildcards and ignore
+// case. "0" is the byte after "/".
+const inSubtree = `(rel_path = ? OR (rel_path > ? || '/' AND rel_path < ? || '0'))`
+
 // RenameOneLakePath moves a file, or a directory and its subtree, within an
 // item (the DFS x-ms-rename-source operation; Hadoop committers depend on
 // it). Destination paths are overwritten.
@@ -167,8 +172,8 @@ func (s *Store) RenameOneLakePath(itemID, src, dst string) error {
 	// the caller was told the rename happened and no rows had changed.
 	var n int
 	if err := tx.QueryRow(
-		`SELECT COUNT(*) FROM onelake_paths WHERE item_id = ? AND (rel_path = ? OR rel_path LIKE ? || '/%')`,
-		itemID, src, src).Scan(&n); err != nil {
+		`SELECT COUNT(*) FROM onelake_paths WHERE item_id = ? AND `+inSubtree,
+		itemID, src, src, src).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
@@ -177,14 +182,14 @@ func (s *Store) RenameOneLakePath(itemID, src, dst string) error {
 	now, etag := s.Now(), newETag()
 	// Overwrite any existing destination subtree, then move.
 	if _, err := tx.Exec(`
-DELETE FROM onelake_paths WHERE item_id = ? AND (rel_path = ? OR rel_path LIKE ? || '/%')`,
-		itemID, dst, dst); err != nil {
+DELETE FROM onelake_paths WHERE item_id = ? AND `+inSubtree,
+		itemID, dst, dst, dst); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`
 UPDATE onelake_paths SET rel_path = ? || substr(rel_path, ?), etag = ?, modified_at = ?
-WHERE item_id = ? AND (rel_path = ? OR rel_path LIKE ? || '/%')`,
-		dst, len(src)+1, etag, now, itemID, src, src); err != nil {
+WHERE item_id = ? AND `+inSubtree,
+		dst, len(src)+1, etag, now, itemID, src, src, src); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -264,8 +269,8 @@ func (s *Store) DeleteOneLakePath(itemID, relPath string) error {
 		wsID = p.WorkspaceID
 	}
 	res, err := s.db.Exec(`
-DELETE FROM onelake_paths WHERE item_id = ? AND (rel_path = ? OR rel_path LIKE ? || '/%')`,
-		itemID, relPath, relPath)
+DELETE FROM onelake_paths WHERE item_id = ? AND `+inSubtree,
+		itemID, relPath, relPath, relPath)
 	if err != nil {
 		return err
 	}

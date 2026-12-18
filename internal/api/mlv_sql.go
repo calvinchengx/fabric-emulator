@@ -6,6 +6,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -111,7 +112,7 @@ func (a *API) createMLVFromSQL(wid, lid string, st *mlvStatement, existing *stor
 	}
 	for _, dep := range strings.Split(st.properties[mlvDependsOnProperty], ",") {
 		if dep = strings.TrimSpace(dep); dep != "" {
-			v.DependsOn = append(v.DependsOn, strings.ToLower(dep))
+			v.DependsOn = append(v.DependsOn, a.sourceSpelling(lid, dep))
 		}
 	}
 	if existing != nil {
@@ -130,6 +131,36 @@ func (a *API) createMLVFromSQL(wid, lid string, st *mlvStatement, existing *stor
 		return err
 	}
 	return a.Store.RecordMaterializedLakeViewRefresh(lid, v.Name, "Succeeded", "", versions)
+}
+
+// sourceSpelling returns a declared source as its folders under Tables/ spell
+// it: Spark resolves names whatever their case, and OneLake paths do not. A
+// name that matches no folder is kept as written.
+func (a *API) sourceSpelling(lid, name string) string {
+	dir := "Tables"
+	var found []string
+	for _, part := range strings.Split(name, ".") {
+		children, err := a.Store.ListOneLakePaths(lid, dir, false)
+		if err != nil {
+			return name
+		}
+		match := ""
+		for _, c := range children {
+			base := path.Base(c.RelPath)
+			if base == part {
+				match = base
+				break
+			}
+			if strings.EqualFold(base, part) {
+				match = base
+			}
+		}
+		if match == "" {
+			return name
+		}
+		dir, found = path.Join(dir, match), append(found, match)
+	}
+	return strings.Join(found, ".")
 }
 
 func sqlOK() map[string]any {

@@ -342,3 +342,19 @@ func TestMLVOverHighConcurrencyLivy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A declared source is found however its name is cased, as Spark resolves it:
+// OneLake paths are case-sensitive, so the folder's own spelling is stored.
+func TestMLVDependsOnKeepsTheSourcesSpelling(t *testing.T) {
+	f := newMLVLivy(t)
+	commitDelta(t, f.st, f.ws.ID, f.lh.ID, "Sales/Orders", 0)
+	f.ok("create materialized lake view s.v tblproperties " +
+		"('fabric-emulator.dependsOn' = 'sales.ORDERS, src, Not.There') as select 1")
+	v, err := f.st.GetMaterializedLakeView(f.lh.ID, "s.v")
+	if err != nil || !reflect.DeepEqual(v.DependsOn, []string{"Sales.Orders", "src", "Not.There"}) {
+		t.Fatalf("dependsOn = %v, %v", v.DependsOn, err)
+	}
+	if stale, moved := f.a.mlvStale(v); !stale || !reflect.DeepEqual(moved, []string{"Not.There"}) {
+		t.Fatalf("stale = %v %v, want only the missing source", stale, moved)
+	}
+}
