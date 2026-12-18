@@ -425,10 +425,17 @@ func scanNameParts(sig []Token, i int) ([]string, int, bool) {
 	}
 	parts := []string{unbracket(sig[i].Text)}
 	i++
-	for i+1 < len(sig) && punctIs(sig[i], ".") &&
-		(sig[i+1].Kind == Word || sig[i+1].Kind == QuotedIdent) {
-		parts = append(parts, unbracket(sig[i+1].Text))
-		i += 2
+	for i < len(sig) && punctIs(sig[i], ".") {
+		// `db..table` leaves the schema out; it reads as an empty part.
+		j, omitted := i+1, 0
+		for j < len(sig) && punctIs(sig[j], ".") {
+			j, omitted = j+1, omitted+1
+		}
+		if j >= len(sig) || (sig[j].Kind != Word && sig[j].Kind != QuotedIdent) {
+			break
+		}
+		parts = append(append(parts, make([]string, omitted)...), unbracket(sig[j].Text))
+		i = j + 1
 	}
 	return parts, i, true
 }
