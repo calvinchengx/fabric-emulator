@@ -7,6 +7,7 @@ Data plane: Sail executes the plans; its object_store speaks the az:// +
 endpoint-override recipe to the emulator's Blob surface, including the
 If-None-Match conditional PUT every Delta commit needs.
 """
+import base64
 import faulthandler
 import json
 import os
@@ -620,5 +621,67 @@ assert livy_sql("SELECT * FROM gold.non_signups")["status"] == "error"
 out = livy_sql("REFRESH MATERIALIZED LAKE VIEW gold.us_rows FULL")
 assert out["status"] == "ok", out
 print("materialized lake view RENAME: table moved, old name gone, REFRESH committed")
+
+# The same statement from a notebook's `%%sql` cells, which is where Fabric's own
+# documentation writes it. The second cell reads the first one's view through the
+# notebook's session, and the rows are read back by a Delta reader.
+step("materialized lake view: Spark SQL DDL in a notebook's %%sql cells")
+
+
+def sql_cell(code):
+    return "# CELL ********************\n# MAGIC %%sql\n" + "".join(
+        f"# MAGIC {line}\n" for line in code.strip().splitlines()) + "\n"
+
+
+notebook_source = (
+    "# Fabric notebook source\n\n"
+    '# META {"dependencies":{"lakehouse":{"default_lakehouse":"' + lake_id
+    + '","default_lakehouse_workspace_id":"' + ws["id"] + '"}}}\n\n'
+    + sql_cell("""
+CREATE MATERIALIZED LAKE VIEW gold.from_notebook
+(
+  CONSTRAINT in_the_us CHECK (region = 'us') ON MISMATCH DROP
+)
+TBLPROPERTIES ('fabric-emulator.dependsOn' = 'mlv_src')
+AS
+SELECT id, region FROM mlv_src
+""")
+    + sql_cell("CREATE MATERIALIZED LAKE VIEW gold.from_view "
+               "AS SELECT id FROM gold.from_notebook WHERE id > 2")
+)
+post_json_verbose(f"{FABRIC}/v1/workspaces/{ws['id']}/items", {
+    "type": "Notebook", "displayName": "mlv-notebook",
+    "definition": {"parts": [{
+        "path": "notebook-content.py", "payloadType": "InlineBase64",
+        "payload": base64.b64encode(notebook_source.encode()).decode()}]}}, fabric_token)
+# Creating with a definition is a long-running operation, so the item is looked
+# up rather than read from the reply.
+deadline = time.monotonic() + 60
+while True:
+    listed = get_json(f"{FABRIC}/v1/workspaces/{ws['id']}/items", fabric_token)["value"]
+    notebook = next((i for i in listed if i["displayName"] == "mlv-notebook"), None)
+    if notebook:
+        break
+    assert time.monotonic() < deadline, "the notebook item never appeared"
+    time.sleep(1)
+items = f"{FABRIC}/v1/workspaces/{ws['id']}/items/{notebook['id']}"
+submit = urllib.request.Request(
+    f"{items}/jobs/instances?jobType=RunNotebook", data=b"{}",
+    headers={"Content-Type": "application/json", "Authorization": "Bearer " + fabric_token})
+with urllib.request.urlopen(submit, timeout=30) as response:
+    job = response.headers["Location"].rsplit("/", 1)[-1]
+deadline = time.monotonic() + 120
+while True:
+    status = get_json(f"{items}/jobs/instances/{job}", fabric_token)["status"]
+    if status not in ("NotStarted", "InProgress"):
+        break
+    assert time.monotonic() < deadline, f"the notebook run is still {status}"
+    time.sleep(1)
+assert status == "Completed", get_json(f"{items}/jobs/instances/{job}/notebookRun", fabric_token)
+got = sorted((r["id"], r["region"]) for r in mlv_table("from_notebook"))
+assert got == [(2, "us"), (3, "us")], got
+got = [r["id"] for r in mlv_table("from_view")]
+assert got == [3], got
+print("materialized lake view from a notebook: two views materialised, one over the other")
 
 print("PASS: sail e2e")

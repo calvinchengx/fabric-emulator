@@ -319,9 +319,19 @@ func (a *API) driveNotebookRun(wid, iid, jid string, run notebookRun, params map
 		// Sail, whose storage token enters it through startup env and cannot
 		// vary per cell (docker/sail/launcher.py). Those stay unattributed.
 		idx := cell.Index
-		out, err := a.agentPost("/statements", notebookStatement(
-			session, cell.Source, kind, wid, iid, jid, run, forPipeline, &idx, root,
-		))
+		// A materialized lake view statement is the emulator's to run: the
+		// engine cannot read it.
+		var out map[string]any
+		var handled bool
+		var err error
+		if disposition == notebook.RunSQL {
+			out, handled = a.mlvNotebookCell(session, wid, run.Binding, cell.Source)
+		}
+		if !handled {
+			out, err = a.agentPost("/statements", notebookStatement(
+				session, cell.Source, kind, wid, iid, jid, run, forPipeline, &idx, root,
+			))
+		}
 		if err != nil {
 			finalised = true
 			a.failNotebookRun(wid, iid, jid, run, fmt.Sprintf("cell %d: %v", cell.Index, err))

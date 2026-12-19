@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/calvinchengx/fabric-emulator/internal/auth"
+	"github.com/calvinchengx/fabric-emulator/internal/compute"
 	"github.com/calvinchengx/fabric-emulator/internal/store"
 )
 
@@ -33,6 +34,51 @@ func (a *API) mlvSQL(session, wid, lid string, p *auth.Principal, kind, code str
 	if st == nil {
 		return nil, false
 	}
+	// A Viewer may run a query; defining or recomputing a view writes.
+	return a.mlvStatementRun(session, wid, lid, st, func() map[string]any {
+		role, err := a.Store.RoleOf(wid, p.ID)
+		if err != nil {
+			return sqlError("InternalError", err)
+		}
+		if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
+			return sqlError("AccessControlException", fmt.Errorf(
+				"the caller requires at least the %s role on the workspace", store.RoleContributor))
+		}
+		return nil
+	})
+}
+
+// mlvNotebookCell is the same front door for a notebook run's `%%sql` cell.
+//
+// A run carries no principal: submitting it took Contributor on the notebook's
+// workspace, and that is the whole authority it has here, so a view in another
+// workspace's lakehouse is refused.
+func (a *API) mlvNotebookCell(session, wid string, b compute.Binding, code string) (map[string]any, bool) {
+	st, err := parseMLVStatement(code)
+	if err != nil {
+		return sqlError("ParseException", err), true
+	}
+	if st == nil {
+		return nil, false
+	}
+	if b.LakehouseID == "" {
+		return sqlError("AnalysisException", errors.New(
+			"a materialized lake view needs a default lakehouse, and this notebook has none")), true
+	}
+	return a.mlvStatementRun(session, b.WorkspaceID, b.LakehouseID, st, func() map[string]any {
+		if b.WorkspaceID != wid {
+			return sqlError("AccessControlException", errors.New(
+				"the emulator changes a view from a notebook only in the notebook's own workspace"))
+		}
+		return nil
+	})
+}
+
+// mlvStatementRun runs a parsed statement against a lakehouse. mayWrite returns
+// the refusal, or nil, for a statement that changes something.
+func (a *API) mlvStatementRun(session, wid, lid string, st *mlvStatement,
+	mayWrite func() map[string]any) (map[string]any, bool) {
+	var err error
 	var existing *store.MaterializedLakeView
 	if st.lakehouse == "" || a.isLakehouse(wid, lid, st) {
 		if v, err := a.Store.GetMaterializedLakeView(lid, st.name); err == nil {
@@ -52,14 +98,8 @@ func (a *API) mlvSQL(session, wid, lid string, p *auth.Principal, kind, code str
 		return mlvPropertiesResult(existing, st.propertyKey), true
 	}
 
-	// A Viewer may run a query; defining or recomputing a view writes.
-	role, err := a.Store.RoleOf(wid, p.ID)
-	if err != nil {
-		return sqlError("InternalError", err), true
-	}
-	if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
-		return sqlError("AccessControlException", fmt.Errorf(
-			"the caller requires at least the %s role on the workspace", store.RoleContributor)), true
+	if refusal := mayWrite(); refusal != nil {
+		return refusal, true
 	}
 	if existing == nil && st.verb != mlvCreate {
 		return sqlError("AnalysisException",
@@ -141,6 +181,11 @@ func (a *API) createMLVFromSQL(wid, lid string, st *mlvStatement, existing *stor
 // update them, so they report it missing.
 func (a *API) renameMLV(session string, v *store.MaterializedLakeView, name string) error {
 	lid, from, to := v.LakehouseID, mlvTablePath(v.Name), mlvTablePath(name)
+	// Spark takes a name in any case to be the same table, so a folder spelled
+	// differently is in the way too.
+	if other := a.sourceSpelling(lid, name); other != name {
+		return fmt.Errorf("%s already exists", mlvTablePath(other))
+	}
 	// The move would overwrite whatever is at the destination.
 	if _, err := a.Store.GetOneLakePath(lid, to); err == nil {
 		return fmt.Errorf("%s already exists", to)
