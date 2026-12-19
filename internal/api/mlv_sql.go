@@ -6,6 +6,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"slices"
 	"sort"
@@ -69,6 +70,8 @@ func (a *API) mlvSQL(session, wid, lid string, p *auth.Principal, kind, code str
 	case mlvDrop:
 		// The definition only, as the REST delete does: the rows stay.
 		err = a.Store.DeleteMaterializedLakeView(lid, st.name)
+	case mlvRename:
+		err = a.renameMLV(session, existing, st.newName)
 	case mlvRefresh:
 		err = a.RefreshMaterializedLakeView(existing)
 	case mlvCreate:
@@ -131,6 +134,37 @@ func (a *API) createMLVFromSQL(wid, lid string, st *mlvStatement, existing *stor
 		return err
 	}
 	return a.Store.RecordMaterializedLakeViewRefresh(lid, v.Name, "Succeeded", "", versions)
+}
+
+// renameMLV moves the view and its table to the new name. Views that declare
+// the old name as a source are left alone, as the reference page has the user
+// update them, so they report it missing.
+func (a *API) renameMLV(session string, v *store.MaterializedLakeView, name string) error {
+	lid, from, to := v.LakehouseID, mlvTablePath(v.Name), mlvTablePath(name)
+	// The move would overwrite whatever is at the destination.
+	if _, err := a.Store.GetOneLakePath(lid, to); err == nil {
+		return fmt.Errorf("%s already exists", to)
+	}
+	if taken, err := a.Store.HasOneLakeDescendants(lid, to); err != nil {
+		return err
+	} else if taken {
+		return fmt.Errorf("%s already exists", to)
+	}
+	if err := a.Store.RenameMaterializedLakeView(lid, v.Name, name); err != nil {
+		return err
+	}
+	// A view never refreshed has no table to move.
+	if err := a.Store.RenameOneLakePath(lid, from, to); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return errors.Join(err, a.Store.RenameMaterializedLakeView(lid, name, v.Name))
+	}
+	// The session still lists the old name. Both halves are identifier
+	// characters when DDL made them; a REST name is quoted for the rest.
+	old := "`" + strings.ReplaceAll(strings.ReplaceAll(v.Name, "`", "``"), ".", "`.`") + "`"
+	if _, err := a.agentPost("/statements", map[string]any{
+		"session": session, "kind": "sql", "code": "DROP TABLE IF EXISTS " + old}); err != nil {
+		log.Printf("livy: session %s still lists %s after its rename: %v", session, v.Name, err)
+	}
+	return nil
 }
 
 // sourceSpelling returns a declared source as its folders under Tables/ spell

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,7 +116,7 @@ func TestParseMLVStatement(t *testing.T) {
 		"refresh materialized lake view v":                                         "FULL",
 		"show materialized lake views in s":                                        "does not model",
 		"show create materialized lake view v":                                     "does not model",
-		"alter materialized lake view v rename to w":                               "does not model",
+		"alter materialized lake view v rename w":                                  "RENAME TO",
 	} {
 		if _, err := parseMLVStatement(sql); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%q: err = %v, want %q", sql, err, msg)
@@ -357,4 +358,70 @@ func TestMLVDependsOnKeepsTheSourcesSpelling(t *testing.T) {
 	if stale, moved := f.a.mlvStale(v); !stale || !reflect.DeepEqual(moved, []string{"Not.There"}) {
 		t.Fatalf("stale = %v %v, want only the missing source", stale, moved)
 	}
+}
+
+func TestMLVRenameOverLivySQL(t *testing.T) {
+	f := newMLVLivy(t)
+	f.ok("create materialized lake view s.v as select 1")
+	f.ok("create materialized lake view s.other as select 1")
+	f.ok("create materialized lake view s.reader tblproperties ('fabric-emulator.dependsOn' = 's.v') as select 1")
+	v, _ := f.st.GetMaterializedLakeView(f.lh.ID, "s.v")
+
+	for code, want := range map[string]string{
+		"alter materialized lake view s.v rename to s.other":       "already exists",
+		"alter materialized lake view s.v rename to v":             "already exists",
+		"alter materialized lake view s.v rename to t.w":           "another schema",
+		"alter materialized lake view s.v rename to other.s.w":     "another lakehouse",
+		"alter materialized lake view s.v rename to w.other.s.w":   "another lakehouse",
+		"alter materialized lake view s.v rename to":               "expected a view name",
+		"alter materialized lake view s.v rename to w cascade":     "RENAME TO",
+		"alter materialized lake view s.v set tblproperties (a=1)": "RENAME TO",
+		"alter materialized lake view s.gone rename to w":          "was not found",
+	} {
+		f.refused(admin, code, want)
+	}
+	f.refused(viewer, "alter materialized lake view s.v rename to w", "Contributor")
+	// A table that is no view is not overwritten either.
+	commitDelta(t, f.st, f.ws.ID, f.lh.ID, "s/plain", 0)
+	f.refused(admin, "alter materialized lake view s.v rename to plain", "already exists")
+
+	// Nor a file, nor a view that has no table yet.
+	if err := f.st.CreateOneLakePath(&store.OneLakePath{
+		WorkspaceID: f.ws.ID, ItemID: f.lh.ID, RelPath: "Tables/s/file", Content: []byte("x")}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.refused(admin, "alter materialized lake view s.v rename to file", "already exists")
+	if err := f.st.CreateMaterializedLakeView(&store.MaterializedLakeView{
+		WorkspaceID: f.ws.ID, LakehouseID: f.lh.ID, Name: "s.unbuilt", Query: "select 1"}); err != nil {
+		t.Fatal(err)
+	}
+	f.refused(admin, "alter materialized lake view s.v rename to unbuilt", "already exists")
+
+	f.ok("ALTER MATERIALIZED LAKE VIEW s.v RENAME TO W;")
+	got, err := f.st.GetMaterializedLakeView(f.lh.ID, "s.w")
+	if err != nil || got.ID != v.ID {
+		t.Fatalf("renamed = %+v, %v", got, err)
+	}
+	if _, ok := f.st.DeltaTableVersion(f.lh.ID, "Tables/s/w"); !ok {
+		t.Fatal("the table did not move")
+	}
+	if _, ok := f.st.DeltaTableVersion(f.lh.ID, "Tables/s/v"); ok {
+		t.Fatal("the old table is still there")
+	}
+	if sent := f.agent.statements(); !slices.Contains(sent, "DROP TABLE IF EXISTS `s`.`v`") {
+		t.Errorf("the session was not told to forget s.v: %q", sent)
+	}
+	reader, _ := f.st.GetMaterializedLakeView(f.lh.ID, "s.reader")
+	if stale, moved := f.a.mlvStale(reader); !stale || !reflect.DeepEqual(moved, []string{"s.v"}) {
+		t.Fatalf("dependent = %v %v", stale, moved)
+	}
+	f.ok("alter materialized lake view lake.s.w rename to lake.s.v")
+
+	// A view defined over REST and never refreshed has no table to move.
+	if err := f.st.CreateMaterializedLakeView(&store.MaterializedLakeView{
+		WorkspaceID: f.ws.ID, LakehouseID: f.lh.ID, Name: "bare", Query: "select 1"}); err != nil {
+		t.Fatal(err)
+	}
+	f.refused(admin, "alter materialized lake view bare rename to s.bare", "another schema")
+	f.ok("alter materialized lake view bare rename to barer")
 }

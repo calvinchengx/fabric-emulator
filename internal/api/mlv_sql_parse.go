@@ -21,6 +21,7 @@ const (
 	mlvDrop           = "drop"
 	mlvRefresh        = "refresh"
 	mlvShowProperties = "show-tblproperties"
+	mlvRename         = "rename"
 )
 
 // mlvStatement is one parsed statement. Name parts are lower-cased, as Fabric
@@ -37,6 +38,7 @@ type mlvStatement struct {
 	comment       string
 	properties    map[string]string
 	propertyKey   string // SHOW TBLPROPERTIES name ('key')
+	newName       string // ALTER … RENAME TO, in the old name's schema if unqualified
 	query         string
 }
 
@@ -215,10 +217,11 @@ func parseMLVStatement(code string) (*mlvStatement, error) {
 		st.verb = mlvRefresh
 	case c.words("show", "tblproperties"):
 		st.verb = mlvShowProperties
-	case c.words("show", "materialized", "lake"), c.words("show", "create", "materialized", "lake"),
-		c.words("alter", "materialized", "lake"):
+	case c.words("alter", "materialized", "lake", "view"):
+		st.verb = mlvRename
+	case c.words("show", "materialized", "lake"), c.words("show", "create", "materialized", "lake"):
 		return nil, errors.New("the emulator does not model this materialized lake view statement; " +
-			"it models CREATE, DROP, REFRESH … FULL and SHOW TBLPROPERTIES")
+			"it models CREATE, DROP, REFRESH … FULL, ALTER … RENAME TO and SHOW TBLPROPERTIES")
 	default:
 		return nil, nil
 	}
@@ -246,6 +249,10 @@ func parseMLVStatement(code string) (*mlvStatement, error) {
 		if !c.words("full") || !c.ended() {
 			return nil, errors.New("expected REFRESH MATERIALIZED LAKE VIEW name FULL")
 		}
+	case mlvRename:
+		if err := c.renameTo(st); err != nil {
+			return nil, err
+		}
 	case mlvShowProperties:
 		if _, ok := c.group(); ok {
 			key := c.toks[c.i-2]
@@ -260,6 +267,36 @@ func parseMLVStatement(code string) (*mlvStatement, error) {
 		}
 	}
 	return st, nil
+}
+
+// renameTo reads RENAME TO name, the one change the reference page gives ALTER.
+// Whether it may move a view to another schema the page does not say, so that
+// is refused.
+func (c *sqlCursor) renameTo(st *mlvStatement) error {
+	bad := errors.New("expected ALTER MATERIALIZED LAKE VIEW name RENAME TO new_name")
+	if !c.words("rename", "to") {
+		return bad
+	}
+	to := &mlvStatement{}
+	if err := c.viewName(to); err != nil {
+		return err
+	}
+	if !c.ended() {
+		return bad
+	}
+	if to.workspace != "" && !strings.EqualFold(to.workspace, st.workspace) ||
+		to.lakehouse != "" && !strings.EqualFold(to.lakehouse, st.lakehouse) {
+		return errors.New("a rename cannot move a view to another lakehouse")
+	}
+	st.newName = to.name
+	schema, _, qualified := strings.Cut(st.name, ".")
+	switch newSchema, _, newQualified := strings.Cut(to.name, "."); {
+	case !newQualified && qualified:
+		st.newName = schema + "." + to.name
+	case newQualified && (!qualified || newSchema != schema):
+		return errors.New("renaming a view into another schema is not modelled")
+	}
+	return nil
 }
 
 // createClauses reads what follows the name, in the documented order.
