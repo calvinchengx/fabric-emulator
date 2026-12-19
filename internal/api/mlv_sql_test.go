@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -424,4 +425,102 @@ func TestMLVRenameOverLivySQL(t *testing.T) {
 	}
 	f.refused(admin, "alter materialized lake view bare rename to s.bare", "another schema")
 	f.ok("alter materialized lake view bare rename to barer")
+}
+
+// runNotebookCells runs a notebook attached to the given lakehouse, one `%%sql`
+// cell per statement, and returns the finished run.
+func (f *mlvLivy) runNotebookCells(lhWID, lhID string, cells ...string) notebookRun {
+	f.t.Helper()
+	src := "# Fabric notebook source\n\n"
+	if lhID != "" {
+		src += `# META {"dependencies":{"lakehouse":{"default_lakehouse":"` + lhID +
+			`","default_lakehouse_workspace_id":"` + lhWID + `"}}}` + "\n\n"
+	}
+	for _, c := range cells {
+		src += "# CELL ********************\n# MAGIC %%sql\n"
+		for _, line := range strings.Split(c, "\n") {
+			src += "# MAGIC " + line + "\n"
+		}
+		src += "\n"
+	}
+	nb := &store.Item{WorkspaceID: f.ws.ID, Type: "Notebook", DisplayName: "nb" + store.NewID()}
+	if err := f.st.CreateItem(nb, []store.DefinitionPart{{
+		Path: "notebook-content.py", PayloadType: "InlineBase64",
+		Payload: base64.StdEncoding.EncodeToString([]byte(src)),
+	}}); err != nil {
+		f.t.Fatal(err)
+	}
+	_, jid := runJob(f.t, f.a, f.ws.ID, nb.ID, "jobType=RunNotebook", "")
+	awaitJob(f.t, f.a, f.ws.ID, nb.ID, jid)
+	return notebookRunDetail(f.t, f.a, f.ws.ID, nb.ID, jid)
+}
+
+// A notebook's `%%sql` cell is the other way Fabric's statement arrives.
+func TestMLVInNotebookSQLCells(t *testing.T) {
+	f := newMLVLivy(t)
+	run := f.runNotebookCells(f.ws.ID, f.lh.ID,
+		"CREATE MATERIALIZED LAKE VIEW s.v\nTBLPROPERTIES ('fabric-emulator.dependsOn' = 'src')\nAS SELECT * FROM src",
+		"REFRESH MATERIALIZED LAKE VIEW s.v FULL",
+		"SELECT 1")
+	if run.Status != "Completed" || len(run.Cells) != 3 {
+		t.Fatalf("run = %+v", run)
+	}
+	v, err := f.st.GetMaterializedLakeView(f.lh.ID, "s.v")
+	if err != nil || v.LastRefreshStatus != "Succeeded" || f.writes["s/v"] != 2 {
+		t.Fatalf("view = %+v, %v, writes %v", v, err, f.writes)
+	}
+	// The views' statements stayed here; the ordinary one went to the engine.
+	sent := f.agent.statements()
+	if !slices.Contains(sent, "SELECT 1") {
+		t.Errorf("the plain cell did not reach the engine: %q", sent)
+	}
+	for _, code := range sent {
+		if strings.HasPrefix(code, "CREATE MATERIALIZED") || strings.HasPrefix(code, "REFRESH") {
+			t.Errorf("the engine was sent %q", code)
+		}
+	}
+
+	// A refused statement fails its cell and stops the run.
+	run = f.runNotebookCells(f.ws.ID, f.lh.ID, "DROP MATERIALIZED LAKE VIEW s.gone", "DROP MATERIALIZED LAKE VIEW s.v")
+	if run.Status != "Failed" || len(run.Cells) == 0 || !strings.Contains(run.Cells[0].Error, "was not found") {
+		t.Fatalf("run = %+v", run)
+	}
+	if _, err := f.st.GetMaterializedLakeView(f.lh.ID, "s.v"); err != nil {
+		t.Fatalf("the cell after the failure ran: %v", err)
+	}
+}
+
+func TestMLVInNotebookSQLCellsRefusals(t *testing.T) {
+	f := newMLVLivy(t)
+	other := &store.Workspace{DisplayName: "other"}
+	if err := f.st.CreateWorkspace(other, store.Principal{ID: admin.ID, Type: "User"}); err != nil {
+		t.Fatal(err)
+	}
+	theirs := seedLakehouse(t, f.st, other.ID, "theirs")
+
+	for _, c := range []struct{ wid, lid, code, want string }{
+		{"", "", "DROP MATERIALIZED LAKE VIEW v", "has none"},
+		{f.ws.ID, f.lh.ID, "REFRESH MATERIALIZED LAKE VIEW v", "FULL"},
+		{other.ID, theirs.ID, "CREATE MATERIALIZED LAKE VIEW v AS SELECT 1", "own workspace"},
+	} {
+		run := f.runNotebookCells(c.wid, c.lid, c.code)
+		if run.Status != "Failed" || len(run.Cells) == 0 || !strings.Contains(run.Cells[0].Error, c.want) {
+			t.Errorf("%q: run = %+v, want %q", c.code, run, c.want)
+		}
+	}
+	if _, err := f.st.GetMaterializedLakeView(theirs.ID, "v"); err == nil {
+		t.Fatal("a view was defined in another workspace")
+	}
+}
+
+// A table folder spelled in another case is the same table to Spark, so a
+// rename onto it is refused.
+func TestMLVRenameRefusesACaseVariantDestination(t *testing.T) {
+	f := newMLVLivy(t)
+	f.ok("create materialized lake view s.v as select 1")
+	commitDelta(t, f.st, f.ws.ID, f.lh.ID, "s/Plain", 0)
+	f.refused(admin, "alter materialized lake view s.v rename to plain", "Tables/s/Plain already exists")
+	if _, ok := f.st.DeltaTableVersion(f.lh.ID, "Tables/s/v"); !ok {
+		t.Fatal("the view's table moved")
+	}
 }
