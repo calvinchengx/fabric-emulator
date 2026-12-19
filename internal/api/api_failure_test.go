@@ -28,7 +28,8 @@ func newDiskAPI(t *testing.T) (*API, *store.Store, string) {
 
 func dropTable(t *testing.T, dir, table string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "fabric-emulator.db"))
+	// The store is still open: wait for its lock rather than failing on it.
+	db, err := sql.Open("sqlite", filepath.Join(dir, "fabric-emulator.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
