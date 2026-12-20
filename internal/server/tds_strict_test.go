@@ -26,6 +26,7 @@ import (
 	"github.com/calvinchengx/fabric-emulator/internal/config"
 	"github.com/calvinchengx/fabric-emulator/internal/server"
 	"github.com/calvinchengx/fabric-emulator/internal/store"
+	"github.com/calvinchengx/fabric-emulator/internal/testsupport"
 	mssql "github.com/microsoft/go-mssqldb"
 )
 
@@ -156,5 +157,66 @@ func TestWarehouseStrictModeRefusesClassBOverRealTDS(t *testing.T) {
 					"tell it from an engine error: %v", err)
 			}
 		})
+	}
+}
+
+// A join of a catalog view to a user table is ordinary to SQL Server, which is
+// one engine, and listed as unsupported by Fabric. The negative half runs it on
+// the real engine; the catalog queries dbt sends must still pass with strict on.
+func TestWarehouseStrictModeRefusesSystemAndUserTablesOverRealTDS(t *testing.T) {
+	backendDSN := os.Getenv("WAREHOUSE_MSSQL_DSN")
+	if backendDSN == "" {
+		t.Skip("set WAREHOUSE_MSSQL_DSN (a reachable SQL Server) to run the strict-mode e2e")
+	}
+	testsupport.SkipIfSpliceUnsupported(t, backendDSN)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	const mixed = "select count(*) from dbo.strict_mix m join sys.tables t on t.name = m.name"
+	off := strictTDS(t, backendDSN, false)
+	testsupport.WaitFor(t, 90*time.Second, "connecting to the warehouse",
+		func() bool { return off.PingContext(ctx) == nil })
+	var n int
+	for _, q := range []string{
+		"create table dbo.strict_mix (name varchar(128))",
+		"insert into dbo.strict_mix values ('strict_mix')",
+	} {
+		if _, err := off.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := off.QueryRowContext(ctx, mixed).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("strict OFF: the engine did not run the join: %d, %v", n, err)
+	}
+
+	// The same warehouse is not shared between stacks, so the refusal is read
+	// on its own: it happens before relay and needs no table to exist.
+	on := strictTDS(t, backendDSN, true)
+	err := on.QueryRowContext(ctx, mixed).Scan(&n)
+	if err == nil || !strings.Contains(err.Error(), "system-user-tables") {
+		t.Fatalf("strict ON: %v; want the system-user-tables refusal", err)
+	}
+	if err := on.QueryRowContext(ctx,
+		"with base as (select name from sys.tables union all select name from sys.views) "+
+			"select count(*) from base").Scan(&n); err != nil {
+		t.Fatalf("strict ON: a catalog-only query was refused: %v", err)
+	}
+
+	// A temp table counts as neither side, in the two spellings that once read
+	// as a user table. Both run on the engine, on one session.
+	conn, err := on.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	for _, q := range []string{
+		"create table #strict_tmp (name varchar(128))",
+		"delete from a from #strict_tmp a join sys.tables t on t.name = a.name collate database_default",
+		"select count(*) from tempdb..#strict_tmp s join sys.tables t on t.name = s.name collate database_default",
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("strict ON: %s: %v", q, err)
+		}
 	}
 }

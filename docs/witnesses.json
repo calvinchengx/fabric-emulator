@@ -1378,6 +1378,8 @@
       "go:TestMLVWrongItemTypeIsRefused",
       "go:TestMLVRefreshUnknownView",
       "go:TestMLVUnknownLakehouse",
+      "go:TestMLVInNotebookSQLCells",
+      "go:TestMLVInNotebookSQLCellsRefusals",
       "ci:sail"
     ]
   },

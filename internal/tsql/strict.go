@@ -20,17 +20,17 @@ package tsql
 //	IDENTITY(seed, increment), an IDENTITY column added by ALTER TABLE,
 //	enforced PRIMARY KEY / UNIQUE / FOREIGN KEY,
 //	multi-column statistics, PREDICT, sp_showspaceused, FOR JSON inside a
-//	subquery, a `/` or `\` in the name of a schema or table being created, and
-//	a CREATE INDEX on a view created in the same batch.
+//	subquery, a `/` or `\` in the name of a schema or table being created, a
+//	CREATE INDEX on a view created in the same batch, and one statement that
+//	touches both a system view and a user table (strict_systables.go).
 //
 // Deliberately not enforced, with the reason, because a lexer cannot see them:
 //
 //   - indexed ("materialized") views created across batches — the check below
 //     correlates a CREATE INDEX with a view created in the SAME batch only,
 //     since a view made in an earlier batch is not visible to a lexer;
-//   - queries against system tables, and the vector data type — the sidecar
-//     (SQL Server 2022) has no vector type either, so that row is not actually
-//     a divergence here.
+//   - the vector data type — the sidecar (SQL Server 2022) has no vector type
+//     either, so that row is not actually a divergence here.
 
 import (
 	"fmt"
@@ -111,6 +111,9 @@ func CheckStrict(sql string) error {
 		return err
 	}
 	if err := checkIndexedView(sig); err != nil {
+		return err
+	}
+	if err := checkSystemUserMix(sig); err != nil {
 		return err
 	}
 	return checkRecursiveCTE(sql)

@@ -245,13 +245,9 @@ CREATE TABLE IF NOT EXISTS event_triggers (
 	created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_event_triggers_source ON event_triggers (source_item_id);
--- Materialized lake views: a named query in a lakehouse that is re-computed
--- into a real Delta table under Tables/. Fabric defines these with Spark SQL
--- DDL inside a notebook, and no capture of that syntax exists here, so the
--- DEFINITION surface is emulator-native and labelled as such in docs/parity.md
--- — the same stance the event_triggers table above takes. What is faithful is
--- everything downstream: the query really runs on the engine, the table really
--- lands in OneLake, and staleness is measured against real Delta versions.
+-- Materialized lake views. A refresh really runs the query on the engine, the
+-- table really lands in OneLake, and staleness is measured against real Delta
+-- versions. Definitions arrive over REST or as Spark SQL DDL over Livy.
 CREATE TABLE IF NOT EXISTS materialized_lake_views (
 	id TEXT PRIMARY KEY,
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -558,6 +554,7 @@ PRAGMA foreign_keys = ON;
 		`ALTER TABLE capacities ADD COLUMN arm_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE capacities ADD COLUMN max_concurrent_jobs INTEGER NOT NULL DEFAULT 999`,
 		`ALTER TABLE operations ADD COLUMN fail_message TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE materialized_lake_views ADD COLUMN definition TEXT NOT NULL DEFAULT '{}'`,
 	} {
 		if _, err := s.db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err

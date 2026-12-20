@@ -27,17 +27,10 @@ import (
 // Delta reader, the SQL endpoint, the flow stream and lineage all see it as
 // they see any other write.
 //
-// The DEFINITION surface is emulator-native, and deliberately so. No capture of
-// Fabric's DDL exists here, and this repo's oracle rule is explicit that a
-// syntax nobody has observed does not get invented — a `CREATE MATERIALIZED
-// LAKE VIEW` parser written from memory would accept spellings Fabric rejects
-// and reject ones it accepts, while looking authoritative. The precedent for
-// doing it this way is the Reflex trigger binding (internal/api/triggers.go),
-// which has no public REST either: the binding is emulator-native, everything
-// downstream of it is faithful, and docs/parity.md says which is which.
-//
-// When a capture arrives, the DDL becomes a second front door onto this same
-// model rather than a rewrite of it.
+// There are two definition surfaces onto one model. The REST routes below are
+// emulator-native, on the precedent of the Reflex trigger binding
+// (internal/api/triggers.go). Fabric's documented DDL is read from a Livy `sql`
+// statement (mlv_sql.go); docs/parity.md says what of it is modelled.
 //
 // # Staleness
 //
@@ -73,7 +66,19 @@ func (a *API) mlvBody(v *store.MaterializedLakeView) map[string]any {
 		"id": v.ID, "name": v.Name, "query": v.Query,
 		"lakehouseId": v.LakehouseID, "workspaceId": v.WorkspaceID,
 		"dependsOn": v.DependsOn, "createdAt": v.CreatedAt,
-		"tablePath": "Tables/" + v.Name,
+		"tablePath": mlvTablePath(v.Name),
+	}
+	if len(v.Constraints) > 0 {
+		out["constraints"] = v.Constraints
+	}
+	if len(v.PartitionedBy) > 0 {
+		out["partitionedBy"] = v.PartitionedBy
+	}
+	if v.Comment != "" {
+		out["comment"] = v.Comment
+	}
+	if len(v.Properties) > 0 {
+		out["properties"] = v.Properties
 	}
 	if v.LastRefreshStatus == "" {
 		out["state"] = "NeverRefreshed"
@@ -110,7 +115,7 @@ func (a *API) mlvBody(v *store.MaterializedLakeView) map[string]any {
 func (a *API) mlvStale(v *store.MaterializedLakeView) (bool, []string) {
 	moved := []string{}
 	for _, dep := range v.DependsOn {
-		now, ok := a.Store.DeltaTableVersion(v.LakehouseID, dep)
+		now, ok := a.Store.DeltaTableVersion(v.LakehouseID, mlvTablePath(dep))
 		was, seen := v.SourceVersions[dep]
 		switch {
 		case !ok:
@@ -236,8 +241,25 @@ func (a *API) refreshMLV(w http.ResponseWriter, r *http.Request, p *auth.Princip
 	writeJSON(w, http.StatusOK, a.mlvBody(fresh))
 }
 
-// RefreshMaterializedLakeView re-computes the view on the engine and writes the
-// result as a Delta table under `Tables/<name>`.
+// mlvTablePath is where a view or a source lives: `schema.name` is
+// Tables/schema/name, a bare name Tables/name.
+func mlvTablePath(name string) string {
+	return "Tables/" + strings.ReplaceAll(name, ".", "/")
+}
+
+// RefreshMaterializedLakeView re-computes the view on the engine, writes the
+// result as a Delta table and records the outcome.
+func (a *API) RefreshMaterializedLakeView(v *store.MaterializedLakeView) error {
+	versions, err := a.materialiseMLV(v)
+	if err != nil {
+		_ = a.Store.RecordMaterializedLakeViewRefresh(v.LakehouseID, v.Name, "Failed", err.Error(), nil)
+		return err
+	}
+	return a.Store.RecordMaterializedLakeViewRefresh(v.LakehouseID, v.Name, "Succeeded", "", versions)
+}
+
+// materialiseMLV runs the view's query, applies its constraints and writes the
+// table, returning the source versions it read.
 //
 // The versions are read BEFORE the query runs. Reading them afterwards would
 // record a version that may already include a write that landed during the
@@ -245,11 +267,9 @@ func (a *API) refreshMLV(w http.ResponseWriter, r *http.Request, p *auth.Princip
 // staleness check after that would say "fresh" about rows that are not in it.
 // Recorded before, the worst case is a view reported stale slightly too eagerly,
 // which costs a refresh rather than a wrong answer.
-func (a *API) RefreshMaterializedLakeView(v *store.MaterializedLakeView) error {
-	fail := func(format string, args ...any) error {
-		err := fmt.Errorf(format, args...)
-		_ = a.Store.RecordMaterializedLakeViewRefresh(v.LakehouseID, v.Name, "Failed", err.Error(), nil)
-		return err
+func (a *API) materialiseMLV(v *store.MaterializedLakeView) (map[string]int, error) {
+	fail := func(format string, args ...any) (map[string]int, error) {
+		return nil, fmt.Errorf(format, args...)
 	}
 	if !a.runsNotebooksItself() {
 		return fail("materialized lake view %q: no Spark agent is configured, so the query "+
@@ -258,7 +278,7 @@ func (a *API) RefreshMaterializedLakeView(v *store.MaterializedLakeView) error {
 
 	versions := map[string]int{}
 	for _, dep := range v.DependsOn {
-		if n, ok := a.Store.DeltaTableVersion(v.LakehouseID, dep); ok {
+		if n, ok := a.Store.DeltaTableVersion(v.LakehouseID, mlvTablePath(dep)); ok {
 			versions[dep] = n
 		}
 	}
@@ -269,8 +289,8 @@ func (a *API) RefreshMaterializedLakeView(v *store.MaterializedLakeView) error {
 
 	// The same OneLake address the catalog registers its tables at, so the view
 	// lands where a reader already looks for one.
-	target := fmt.Sprintf("abfs://%s@onelake.dfs.fabric.microsoft.com/%s/Tables/%s",
-		v.WorkspaceID, v.LakehouseID, v.Name)
+	target := fmt.Sprintf("abfs://%s@onelake.dfs.fabric.microsoft.com/%s/%s",
+		v.WorkspaceID, v.LakehouseID, mlvTablePath(v.Name))
 	qj, _ := json.Marshal(v.Query)
 	tj, _ := json.Marshal(target)
 	// `qj`/`tj` are JSON string LITERALS, and a JSON string literal is already a
@@ -283,10 +303,10 @@ func (a *API) RefreshMaterializedLakeView(v *store.MaterializedLakeView) error {
 	// first real execution of this path is what found it.
 	code := fmt.Sprintf(`import json
 __df = spark.sql(%s)
-__n = __df.count()
-__df.write.format("delta").mode("overwrite").save(%s)
+%s__n = __df.count()
+__df.write.format("delta").mode("overwrite").option("overwriteSchema", "true")%s.save(%s)
 print(json.dumps({"rowCount": __n}))
-`, string(qj), string(tj))
+`, string(qj), mlvConstraintCode(v.Constraints), mlvPartitionCode(v.PartitionedBy), string(tj))
 
 	out, err := a.agentPost("/statements", map[string]any{
 		"session": session, "code": code, "kind": "python",
@@ -302,10 +322,36 @@ print(json.dumps({"rowCount": __n}))
 	// A refresh that wrote no table is a failed refresh, however cheerfully the
 	// statement returned. Checking OneLake rather than trusting the engine's
 	// exit is the difference between "the code ran" and "the view exists".
-	if _, ok := a.Store.DeltaTableVersion(v.LakehouseID, v.Name); !ok {
+	if _, ok := a.Store.DeltaTableVersion(v.LakehouseID, mlvTablePath(v.Name)); !ok {
 		return fail("materialized lake view %q: the statement succeeded but no Delta table "+
-			"was committed at Tables/%s — the view was not materialised, which is not the "+
-			"same as a refresh that produced no rows", v.Name, v.Name)
+			"was committed at %s — the view was not materialised, which is not the "+
+			"same as a refresh that produced no rows", v.Name, mlvTablePath(v.Name))
 	}
-	return a.Store.RecordMaterializedLakeViewRefresh(v.LakehouseID, v.Name, "Succeeded", "", versions)
+	return versions, nil
+}
+
+// mlvConstraintCode applies the CHECK constraints to __df. FAIL rules read the
+// query's whole output, before any DROP rule narrows it. A row whose condition
+// is NULL does not satisfy it, as with a Delta CHECK constraint; Fabric's page
+// does not say. The newline ends a `--` comment inside the condition.
+func mlvConstraintCode(constraints []store.MLVConstraint) string {
+	var fail, drop strings.Builder
+	for _, k := range constraints {
+		cond, _ := json.Marshal("coalesce((" + k.Check + "\n), false)")
+		if k.OnMismatch == "DROP" {
+			fmt.Fprintf(&drop, "__df = __df.where(%s)\n", cond)
+			continue
+		}
+		msg, _ := json.Marshal("constraint " + k.Name + " violated (ON MISMATCH FAIL)")
+		fmt.Fprintf(&fail, "if __df.where(\"NOT \" + %s).count():\n    raise ValueError(%s)\n", cond, msg)
+	}
+	return fail.String() + drop.String()
+}
+
+func mlvPartitionCode(columns []string) string {
+	if len(columns) == 0 {
+		return ""
+	}
+	cj, _ := json.Marshal(columns)
+	return fmt.Sprintf(".partitionBy(*%s)", cj)
 }
