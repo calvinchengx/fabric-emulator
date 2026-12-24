@@ -41,5 +41,23 @@
     "fact becomes a permanent decision on the strength of that fact unless something re-asks the",
     "question. `LIFT THIS` must name an upstream change someone can go and check."
   ],
-  "holds": []
+  "holds": [
+    {
+      "id": "GHSA-rr9w-vmjp-9cg9",
+      "ecosystem": "uv",
+      "package": "pillow",
+      "lockfile": "uv.lock",
+      "summary": "ImageMath integer division and modulo can trigger a hardware exception",
+      "why": [
+        "No fixed release exists: the advisory covers pillow <= 13.0.0 and 13.0.0 is the latest",
+        "pillow on PyPI (checked 2026-12-25), so there is nothing to upgrade to.",
+        "It arrives through mlflow -> matplotlib -> pillow. Nothing in this repository calls",
+        "PIL.ImageMath, and the trigger is an ImageMath expression evaluated on attacker-chosen",
+        "operands. Recorded rather than dismissed because",
+        "that reasoning is about where the package sits today, and a direct use of ImageMath on",
+        "untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when pillow publishes a release above 13.0.0 that fixes GHSA-rr9w-vmjp-9cg9 (re-check with `pip index versions pillow`), or when mlflow or matplotlib drops the dependency."
+    }
+  ]
 }
