@@ -286,7 +286,9 @@ try:
          "alpine/socat", "TCP-LISTEN:443,fork,reuseaddr",
          f"TCP:host.docker.internal:{FABRIC_PORT}"], capture_output=True, text=True)
     if fwd.returncode:
-        skip_or_fail("could not publish 443; the client dials it after routing, so "
+        err = (fwd.stderr or "").strip()
+        skip_or_fail("could not publish 443 (" + (err.splitlines()[-1] if err else "docker gave no reason")
+                     + "); the client dials it after routing, so "
                      "nothing past the token would reach the emulator")
     log("443 forwarder up")
 
