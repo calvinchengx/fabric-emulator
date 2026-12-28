@@ -303,16 +303,24 @@ def test_the_pinned_version_matches_the_composite_action():
 def test_the_real_ledger_parses_and_every_hold_declares_an_exit():
     """Guards against vacuity the way its neighbour does: a ledger read that
     silently returned nothing would make the hold tests above assert about an
-    empty list. The ledger may be legitimately empty -- `holds` is `[]` today,
-    both npm holds having been lifted -- so this asserts the declaration and
-    the shape of whatever it carries, not a count."""
+    empty list. The ledger may be legitimately empty, so this asserts the
+    declaration and the shape of whatever it carries, not a count. Each hold
+    must name a lockfile that is tracked and belongs to the ecosystem the hold
+    declares -- a hardcoded lockfile name here went stale the day the first
+    uv hold (pillow) landed, and reddened main."""
     ledger = json.loads(c.LEDGER.read_text(encoding="utf-8"))
     assert isinstance(ledger.get("holds"), list), (
         "the ledger must declare a `holds` list")
     holds = c.read_ledger(c.LEDGER)
     assert holds == ledger["holds"]
     assert not c.hold_problems(holds)
-    assert {h["lockfile"] for h in holds} <= {"pnpm-lock.yaml"}
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for hold in holds:
+        assert hold["ecosystem"] in c.ECOSYSTEMS, hold["id"]
+        scanned = c.tracked(c.ECOSYSTEMS[hold["ecosystem"]], root)
+        assert hold["lockfile"] in scanned, (
+            f"{hold['id']}: lockfile {hold['lockfile']!r} is not one of the "
+            f"tracked {hold['ecosystem']} lockfiles {scanned}")
 
 
 def test_every_ecosystem_pattern_matches_something_in_this_repository():
