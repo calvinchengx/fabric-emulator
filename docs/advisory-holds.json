@@ -58,6 +58,54 @@
         "untrusted input would not be covered by it."
       ],
       "exit": "LIFT THIS when pillow publishes a release above 13.0.0 that fixes GHSA-rr9w-vmjp-9cg9 (re-check with `pip index versions pillow`), or when mlflow or matplotlib drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "examples/medallion-advanced-dbt-fabricspark/uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "examples/medallion-advanced-pyspark/uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
     }
   ]
 }
