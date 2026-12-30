@@ -909,7 +909,7 @@ requires-dist = [
     { name = "dbt-fabricspark", specifier = ">=1.13" },
     { name = "deltalake", specifier = ">=0.23,<2" },
     { name = "great-expectations", specifier = ">=0.18,<1" },
-    { name = "pyarrow", specifier = ">=23.0.1,<26" },
+    { name = "pyarrow", specifier = ">=23.0.1,<27" },
     { name = "pyodbc", specifier = ">=5.2,<6" },
     { name = "pyspark-client", specifier = "==4.2.0" },
     { name = "pyyaml", specifier = ">=6,<7" },

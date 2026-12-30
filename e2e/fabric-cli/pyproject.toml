@@ -30,7 +30,7 @@ description = "Microsoft's Fabric CLI (fab), driven against the emulator. Contai
 requires-python = ">=3.12"
 dependencies = [
     "ms-fabric-cli>=1.2",
-    "pyarrow>=23.0.1,<26",
+    "pyarrow>=23.0.1,<27",
 ]
 
 [tool.uv]
