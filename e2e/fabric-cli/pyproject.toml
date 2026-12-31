@@ -30,7 +30,12 @@ description = "Microsoft's Fabric CLI (fab), driven against the emulator. Contai
 requires-python = ">=3.12"
 dependencies = [
     "ms-fabric-cli>=1.2",
-    "pyarrow>=23.0.1,<26",
+    # DIVERGES FROM ROOT on the ceiling (`<27` here, `<26` at the root): pyarrow 25.0.1 carries
+    # GHSA-9v8h-qqgm-4m35 (CRITICAL, fixed only in 26.0.1) and this project has no
+    # great-expectations 0.18 pin, so it takes the fix. The root and the two advanced
+    # examples cannot yet: GX 0.18 caps numpy<2 and pyarrow 26 refuses numpy<2.
+    # LIFT THIS with the GX 1.x port (see .github/dependabot.yml), which moves the root too.
+    "pyarrow>=23.0.1,<27",
 ]
 
 [tool.uv]
