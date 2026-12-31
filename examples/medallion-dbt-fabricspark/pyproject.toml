@@ -36,7 +36,12 @@ dependencies = [
     # the floor was `>=18`, which permits 18 through 22, inside
     # GHSA-rgxp-2hwp-jwgg (vulnerable >=15.0.0,<23.0.1) that the root was
     # floored to 23.0.1 for. Examples are what people copy.
-    "pyarrow>=23.0.1,<26",
+    # DIVERGES FROM ROOT on the ceiling (`<27` here, `<26` at the root): pyarrow 25.0.1 carries
+    # GHSA-9v8h-qqgm-4m35 (CRITICAL, fixed only in 26.0.1) and this project has no
+    # great-expectations 0.18 pin, so it takes the fix. The root and the two advanced
+    # examples cannot yet: GX 0.18 caps numpy<2 and pyarrow 26 refuses numpy<2.
+    # LIFT THIS with the GX 1.x port (see .github/dependabot.yml), which moves the root too.
+    "pyarrow>=23.0.1,<27",
     "pyodbc>=5.2,<6",
     # PERMANENT HOLD. The exact version is a FIDELITY CLAIM, not a dependency
     # kept current: 4.2.0 is the client pysail 0.7.2 is built and tested
@@ -52,6 +57,9 @@ dependencies = [
 
 [tool.uv]
 package = false
+# pyarrow 26 needs NumPy 2 and does not declare it (25.0.1 and 26.0.0 ship an empty numpy
+# requirement), so uv kept an old numpy 1.26.4 lock and the import failed at runtime.
+constraint-dependencies = ["numpy>=2"]
 # sqlparse arrives only through dbt-core, which pins `sqlparse<0.6.0` in every
 # published release, so no dbt upgrade reaches the version that patches four
 # advisories. Overridden deliberately, and measured: dbt's single sqlparse call

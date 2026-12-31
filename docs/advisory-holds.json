@@ -58,6 +58,111 @@
         "untrusted input would not be covered by it."
       ],
       "exit": "LIFT THIS when pillow publishes a release above 13.0.0 that fixes GHSA-rr9w-vmjp-9cg9 (re-check with `pip index versions pillow`), or when mlflow or matplotlib drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "examples/medallion-advanced-dbt-fabricspark/uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
+    },
+    {
+      "id": "GHSA-g75f-g53v-794x",
+      "ecosystem": "uv",
+      "package": "bleach",
+      "lockfile": "examples/medallion-advanced-pyspark/uv.lock",
+      "summary": "Bleach linkify(parse_email=True) CPU exhaustion via unbounded email regex scanning",
+      "why": [
+        "No fixed release exists: the advisory covers bleach 6.3.0 through 6.4.0 and 6.4.0 is the latest",
+        "bleach on PyPI (checked 2026-12-31), so there is nothing to upgrade to.",
+        "It arrives through nbconvert (jupyter). Nothing in this repository calls bleach.linkify,",
+        "and the trigger is linkify(parse_email=True) scanning attacker-chosen text. Recorded rather",
+        "than dismissed because that reasoning is about where the package sits today, and a direct",
+        "use of linkify(parse_email=True) on untrusted input would not be covered by it."
+      ],
+      "exit": "LIFT THIS when bleach publishes a release above 6.4.0 that fixes GHSA-g75f-g53v-794x (re-check with `pip index versions bleach`), or when nbconvert drops the dependency."
+    },
+    {
+      "id": "GHSA-9v8h-qqgm-4m35",
+      "ecosystem": "uv",
+      "package": "pyarrow",
+      "lockfile": "uv.lock",
+      "summary": "Brotli: Out-of-bounds write in the Brotli decoder (Node2Shell); pyarrow fixed in 26.0.1",
+      "why": [
+        "Fixed only in pyarrow 26.0.1, and 26 refuses to import against NumPy < 2 (measured:",
+        "`ImportError: pyarrow requires NumPy 2.0 or newer, found 1.26.4`, CI run 2026-12-30). This",
+        "lockfile resolves numpy 1.26.4 because great-expectations 0.18 caps `numpy<2` (the hold in",
+        ".github/dependabot.yml); forcing numpy>=2 makes uv DOWNGRADE GX to 0.18.8, which is compatible",
+        "only by omission. The CVE is a Brotli decoder write: it needs pyarrow to decode",
+        "attacker-supplied Brotli-compressed Parquet. These locks read this repository's own synthetic",
+        "fixtures. Recorded rather than dismissed because that is where it sits today, and a",
+        "read of untrusted Brotli Parquet through pyarrow here would not be covered by it.",
+        "The other five lockfiles took 26.0.1."
+      ],
+      "exit": "LIFT THIS with the great-expectations 1.x port (contract_gate.py on data_sources/ValidationDefinition), which allows NumPy 2: then take pyarrow 26 with `numpy>=2` in [tool.uv] constraint-dependencies and delete these holds."
+    },
+    {
+      "id": "GHSA-9v8h-qqgm-4m35",
+      "ecosystem": "uv",
+      "package": "pyarrow",
+      "lockfile": "examples/medallion-advanced-pyspark/uv.lock",
+      "summary": "Brotli: Out-of-bounds write in the Brotli decoder (Node2Shell); pyarrow fixed in 26.0.1",
+      "why": [
+        "Fixed only in pyarrow 26.0.1, and 26 refuses to import against NumPy < 2 (measured:",
+        "`ImportError: pyarrow requires NumPy 2.0 or newer, found 1.26.4`, CI run 2026-12-30). This",
+        "lockfile resolves numpy 1.26.4 because great-expectations 0.18 caps `numpy<2` (the hold in",
+        ".github/dependabot.yml); forcing numpy>=2 makes uv DOWNGRADE GX to 0.18.8, which is compatible",
+        "only by omission. The CVE is a Brotli decoder write: it needs pyarrow to decode",
+        "attacker-supplied Brotli-compressed Parquet. These locks read this repository's own synthetic",
+        "fixtures. Recorded rather than dismissed because that is where it sits today, and a",
+        "read of untrusted Brotli Parquet through pyarrow here would not be covered by it.",
+        "The other five lockfiles took 26.0.1."
+      ],
+      "exit": "LIFT THIS with the great-expectations 1.x port (contract_gate.py on data_sources/ValidationDefinition), which allows NumPy 2: then take pyarrow 26 with `numpy>=2` in [tool.uv] constraint-dependencies and delete these holds."
+    },
+    {
+      "id": "GHSA-9v8h-qqgm-4m35",
+      "ecosystem": "uv",
+      "package": "pyarrow",
+      "lockfile": "examples/medallion-advanced-dbt-fabricspark/uv.lock",
+      "summary": "Brotli: Out-of-bounds write in the Brotli decoder (Node2Shell); pyarrow fixed in 26.0.1",
+      "why": [
+        "Fixed only in pyarrow 26.0.1, and 26 refuses to import against NumPy < 2 (measured:",
+        "`ImportError: pyarrow requires NumPy 2.0 or newer, found 1.26.4`, CI run 2026-12-30). This",
+        "lockfile resolves numpy 1.26.4 because great-expectations 0.18 caps `numpy<2` (the hold in",
+        ".github/dependabot.yml); forcing numpy>=2 makes uv DOWNGRADE GX to 0.18.8, which is compatible",
+        "only by omission. The CVE is a Brotli decoder write: it needs pyarrow to decode",
+        "attacker-supplied Brotli-compressed Parquet. These locks read this repository's own synthetic",
+        "fixtures. Recorded rather than dismissed because that is where it sits today, and a",
+        "read of untrusted Brotli Parquet through pyarrow here would not be covered by it.",
+        "The other five lockfiles took 26.0.1."
+      ],
+      "exit": "LIFT THIS with the great-expectations 1.x port (contract_gate.py on data_sources/ValidationDefinition), which allows NumPy 2: then take pyarrow 26 with `numpy>=2` in [tool.uv] constraint-dependencies and delete these holds."
     }
   ]
 }
