@@ -7,7 +7,7 @@ require (
 	github.com/calvinchengx/sqlglot-go v0.9.0
 	github.com/jmespath-community/go-jmespath v1.1.1
 	github.com/microsoft/go-mssqldb v1.12.0
-	github.com/parquet-go/parquet-go v0.34.0
+	github.com/parquet-go/parquet-go v0.34.1
 	github.com/segmentio/kafka-go v0.4.51
 	modernc.org/sqlite v1.64.0
 )
