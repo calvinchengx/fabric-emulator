@@ -1103,3 +1103,38 @@ func TestByteArrayAnnotationDecidesTextOrBytes(t *testing.T) {
 		t.Errorf("uuid bytes = % x, want % x", b, uu[:])
 	}
 }
+
+// TestMirroredUniqueidentifierReadsBackAsTheGUID: a uniqueidentifier reaches
+// the driver as 16 bytes in SQL Server's mixed-endian order. Mirrored as those
+// bytes it is unreadable, so it has to come out as the GUID SQL Server shows.
+// The value is chosen so that byte order matters: read in plain order it would
+// print as FF19966F-868B-11D0-B42D-00C04FC964FF.
+func TestMirroredUniqueidentifierReadsBackAsTheGUID(t *testing.T) {
+	db := testsupport.OpenMSSQL(t)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx,
+		"CREATE TABLE [things] (id UNIQUEIDENTIFIER, parent UNIQUEIDENTIFIER, name NVARCHAR(10))"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO things VALUES ('6F9619FF-8B86-D011-B42D-00C04FC964FF', NULL, 'a')"); err != nil {
+		t.Fatal(err)
+	}
+
+	tbl, kinds, err := readSQLTable(ctx, db, "things")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tbl.Rows[0][0]; got != "6F9619FF-8B86-D011-B42D-00C04FC964FF" {
+		t.Errorf("id = %q, want 6F9619FF-8B86-D011-B42D-00C04FC964FF", got)
+	}
+	if got := tbl.Rows[0][1]; got != nil {
+		t.Errorf("NULL parent = %v, want nil", got)
+	}
+	if got := deltaTypeName(kinds[0]); got != "string" {
+		t.Errorf("id mirrors as %q, want string", got)
+	}
+	if _, err := encodeParquet(tbl, kinds); err != nil {
+		t.Fatalf("encodeParquet: %v", err)
+	}
+}
